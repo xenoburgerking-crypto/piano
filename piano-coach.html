@@ -1,0 +1,3669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>琴判 · 跟弹判定</title>
+<style>
+  :root{
+    --ink:#0a0f11;
+    --panel:#0e1617;
+    --panel-hi:#121c1d;
+    --line:rgba(233,227,213,.10);
+    --line-2:rgba(233,227,213,.20);
+    --paper:#e9e3d5;
+    --paper-dim:rgba(233,227,213,.62);
+    --muted:#77868a;
+    --brass:#d8a850;
+    --jade:#63c39a;
+    --clay:#d96a5f;
+    --serif:"Sitka Text","Sitka Display",Constantia,"Palatino Linotype",Georgia,serif;
+    --ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+    --num:"Bahnschrift","DIN Alternate","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    background:var(--ink);color:var(--paper);
+    font-family:var(--ui);font-size:14px;line-height:1.5;
+    -webkit-font-smoothing:antialiased;overflow:hidden;
+  }
+  button,input,select{font:inherit;color:inherit;}
+  ::selection{background:rgba(216,168,80,.3);}
+
+  .app{height:100%;display:grid;grid-template-rows:auto 1fr;}
+
+  /* ---------------- 顶栏 ---------------- */
+  .topbar{
+    display:flex;align-items:center;gap:20px;
+    padding:0 20px;height:58px;
+    border-bottom:1px solid var(--line);background:var(--panel);
+  }
+  .brand{
+    font-family:var(--serif);font-size:19px;letter-spacing:.14em;
+    color:var(--paper);padding-right:20px;border-right:1px solid var(--line);
+    white-space:nowrap;
+  }
+  .piece{min-width:0;flex:1;display:flex;align-items:baseline;gap:12px;}
+  .piece-title{
+    font-family:var(--serif);font-size:16px;color:var(--paper);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .piece-meta{font-size:12px;color:var(--muted);white-space:nowrap;}
+  .device{
+    display:flex;align-items:center;gap:9px;
+    padding-left:18px;border-left:1px solid var(--line);
+    font-size:12.5px;color:var(--paper-dim);white-space:nowrap;
+  }
+  .led{
+    width:7px;height:7px;border-radius:50%;
+    background:#3c4648;transition:background .3s, box-shadow .3s;flex:none;
+  }
+  .led.on{background:var(--jade);box-shadow:0 0 8px rgba(99,195,154,.7);}
+  .led.err{background:var(--clay);}
+  #deviceName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .device select{
+    background:transparent;border:1px solid var(--line);
+    border-radius:2px;padding:4px 6px;font-size:12px;max-width:180px;
+  }
+  .device select:focus-visible{outline:1px solid var(--brass);}
+
+  /* ---------------- 主区 ---------------- */
+  main{display:grid;grid-template-columns:1fr 316px;min-height:0;}
+
+  .stage{position:relative;min-width:0;background:var(--ink);}
+  #stage{display:block;width:100%;height:100%;touch-action:none;}
+
+  .hud{
+    position:absolute;top:0;left:0;right:0;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:14px 20px;pointer-events:none;
+  }
+  .hud-measure{font-family:var(--num);font-size:13px;color:var(--paper-dim);letter-spacing:.04em;}
+  .hud-hint{font-size:12px;color:var(--muted);}
+  .progress{
+    position:absolute;left:0;top:0;height:1px;background:var(--brass);
+    transition:width .2s linear;opacity:.8;
+  }
+  .stage-empty{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:10px;
+    pointer-events:none;text-align:center;padding:0 32px;
+  }
+  .stage-empty strong{
+    font-family:var(--serif);font-weight:400;font-size:22px;color:rgba(233,227,213,.55);
+  }
+  .stage-empty span{font-size:13px;color:var(--muted);max-width:34ch;}
+  .stage-empty.hidden{display:none;}
+
+  .toast{
+    position:absolute;left:50%;top:48px;transform:translateX(-50%) translateY(-6px);
+    background:rgba(14,22,23,.96);border:1px solid var(--line-2);
+    padding:8px 16px;border-radius:2px;font-size:12.5px;line-height:1.55;
+    max-width:min(360px,82%);text-align:center;
+    opacity:0;transition:opacity .25s, transform .25s;pointer-events:none;
+    box-shadow:0 8px 24px rgba(0,0,0,.45);
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+  /* ---------------- 侧栏 ---------------- */
+  .rail{
+    background:var(--panel);border-left:1px solid var(--line);
+    overflow-y:auto;overscroll-behavior:contain;
+  }
+  .rail section{padding:18px 20px 20px;border-bottom:1px solid var(--line);}
+  .rail section:last-child{border-bottom:0;}
+  .rail h2{
+    margin:0 0 13px;font-size:12.5px;font-weight:600;
+    color:var(--paper-dim);letter-spacing:.02em;
+  }
+
+  .drop{
+    display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;
+    border:1px dashed var(--line-2);border-radius:2px;padding:20px 12px;
+    cursor:pointer;text-align:center;transition:border-color .2s, background .2s;
+    background:transparent;
+  }
+  .drop:hover,.drop.over{border-color:var(--brass);background:rgba(216,168,80,.05);}
+  .drop b{font-weight:600;font-size:13px;color:var(--paper);}
+  .drop small{font-size:11.5px;color:var(--muted);}
+
+  .row{display:flex;gap:8px;margin-top:10px;}
+  .row > *{flex:1;}
+
+  .btn{
+    background:transparent;border:1px solid var(--line-2);border-radius:2px;
+    padding:8px 12px;font-size:13px;cursor:pointer;color:var(--paper);
+    transition:border-color .15s, background .15s, color .15s;white-space:nowrap;
+  }
+  .btn:hover{border-color:var(--brass);color:var(--brass);}
+  .btn:focus-visible{outline:1px solid var(--brass);outline-offset:2px;}
+  .btn:disabled{opacity:.35;cursor:not-allowed;}
+  .btn.primary{background:var(--brass);border-color:var(--brass);color:#1a1206;font-weight:600;}
+  .btn.primary:hover{background:#e6b95f;border-color:#e6b95f;color:#1a1206;}
+  .btn.small{padding:5px 9px;font-size:12px;}
+
+  .field{display:flex;align-items:center;gap:10px;}
+  .field label{font-size:13px;color:var(--paper-dim);flex:none;}
+  .field input[type=number]{
+    width:100%;background:transparent;border:1px solid var(--line);
+    border-radius:2px;padding:6px 8px;font-family:var(--num);font-size:13px;
+    text-align:center;-moz-appearance:textfield;
+  }
+  .field input[type=number]::-webkit-outer-spin-button,
+  .field input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+  .field input[type=number]:focus-visible{outline:1px solid var(--brass);border-color:var(--brass);}
+  .dash{color:var(--muted);flex:none;}
+
+  .check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--paper-dim);cursor:pointer;margin-top:12px;}
+  .check input{
+    appearance:none;width:14px;height:14px;border:1px solid var(--line-2);
+    border-radius:1px;background:transparent;cursor:pointer;position:relative;flex:none;
+  }
+  .check input:checked{background:var(--brass);border-color:var(--brass);}
+  .check input:checked::after{
+    content:"";position:absolute;left:3.5px;top:1px;width:4px;height:7px;
+    border:1.5px solid #1a1206;border-top:0;border-left:0;transform:rotate(42deg);
+  }
+  .check input:focus-visible{outline:1px solid var(--brass);outline-offset:2px;}
+
+  .seg{display:flex;border:1px solid var(--line-2);border-radius:2px;overflow:hidden;}
+  .seg button{
+    flex:1;background:transparent;border:0;border-right:1px solid var(--line);
+    padding:8px 2px;font-size:12.5px;cursor:pointer;color:var(--paper-dim);
+    transition:background .15s,color .15s;white-space:nowrap;
+  }
+  .seg button:last-child{border-right:0;}
+  .seg button:hover{color:var(--brass);}
+  .seg button[aria-pressed="true"]{background:var(--brass);color:#1a1206;font-weight:600;}
+  .seg button[aria-pressed="true"]:hover{color:#1a1206;}
+  .seg button:focus-visible{outline:1px solid var(--brass);outline-offset:-3px;}
+  .group-line{
+    display:flex;justify-content:space-between;align-items:baseline;
+    margin-top:12px;font-size:12.5px;color:var(--paper-dim);
+  }
+  .group-line b{
+    font-family:var(--num);font-weight:400;font-size:14.5px;
+    color:var(--paper);letter-spacing:.02em;
+  }
+  .group-note{font-size:12px;color:var(--muted);font-family:var(--num);}
+  .mode-hint{margin:8px 0 0;font-size:11.5px;color:var(--muted);line-height:1.65;}
+  .sound-row{display:flex;align-items:center;gap:14px;margin-top:10px;}
+  .sound-row .check{margin-top:0;flex:none;}
+  .sound-row input[type=range]{
+    -webkit-appearance:none;appearance:none;flex:1;min-width:50px;
+    height:2px;background:var(--line-2);border-radius:1px;cursor:pointer;
+  }
+  .sound-row input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:11px;height:11px;border-radius:50%;
+    background:var(--brass);border:0;cursor:pointer;
+  }
+  .sound-row input[type=range]::-moz-range-thumb{
+    width:11px;height:11px;border-radius:50%;background:var(--brass);
+    border:0;cursor:pointer;
+  }
+  .sound-row input[type=range]:focus-visible{outline:1px solid var(--brass);outline-offset:5px;}
+  .sound-row input[type=range]:disabled{opacity:.3;cursor:not-allowed;}
+  .sound-src{margin-top:7px;font-size:10.5px;color:var(--muted);letter-spacing:.03em;}
+  .sound-tip{margin-top:4px;font-size:10px;color:var(--muted);opacity:.75;letter-spacing:.03em;}
+  .play-bar{margin-top:10px;}
+  .play-track{
+    position:relative;height:4px;background:var(--line);border-radius:2px;
+    overflow:visible;cursor:pointer;
+  }
+  .play-track::after{content:"";position:absolute;left:0;right:0;top:-8px;bottom:-8px;}
+  .play-track:hover{background:var(--line-2);}
+  .play-track i{
+    position:absolute;left:0;top:0;bottom:0;width:0;
+    background:var(--brass);border-radius:2px;transition:width .08s linear;
+  }
+  .play-time{margin-top:6px;font-family:var(--num);font-size:11px;color:var(--muted);letter-spacing:.03em;}
+  .play-options{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--paper-dim);}
+  .play-options select{
+    background:transparent;border:1px solid var(--line-2);border-radius:2px;
+    padding:4px 6px;font-size:12px;
+  }
+  .play-options select:focus-visible{outline:1px solid var(--brass);}
+  .play-options .check{margin-top:0;margin-left:auto;}
+  .hand-link{cursor:pointer;color:var(--brass);}
+  .hand-link:hover{text-decoration:underline;}
+
+  /* 数据 */
+  .score-num{
+    font-family:var(--num);font-size:52px;line-height:1;letter-spacing:-.02em;
+    font-variant-numeric:tabular-nums;color:var(--paper);
+    display:flex;align-items:baseline;gap:3px;
+  }
+  .score-num i{font-style:normal;font-size:20px;color:var(--muted);}
+  .score-cap{font-size:12px;color:var(--muted);margin-top:6px;}
+
+  .metrics{margin-top:16px;border-top:1px solid var(--line);}
+  .metric{
+    display:flex;justify-content:space-between;align-items:baseline;
+    padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;
+  }
+  .metric span:first-child{color:var(--paper-dim);}
+  .metric b{
+    font-family:var(--num);font-weight:400;font-size:15px;
+    font-variant-numeric:tabular-nums;letter-spacing:.02em;
+  }
+  .metric.good b{color:var(--jade);}
+  .metric.bad b{color:var(--clay);}
+  .metric.warn b{color:var(--brass);}
+
+  details.help{margin-top:4px;}
+  details.help summary{
+    cursor:pointer;font-size:12.5px;color:var(--muted);list-style:none;
+    padding:2px 0;
+  }
+  details.help summary::-webkit-details-marker{display:none;}
+  details.help summary::before{content:"＋ ";}
+  details.help[open] summary::before{content:"− ";}
+  details.help summary:hover{color:var(--paper-dim);}
+  .help-body{font-size:12px;color:var(--muted);line-height:1.65;margin-top:10px;}
+  .help-body b{color:var(--paper-dim);font-weight:600;}
+  .help-body ol{margin:8px 0 0;padding-left:16px;}
+  .help-body li{margin-bottom:5px;}
+
+  /* 报告 */
+  .backdrop{
+    position:fixed;inset:0;background:rgba(6,10,11,.72);backdrop-filter:blur(2px);
+    display:flex;align-items:center;justify-content:center;padding:24px;
+    opacity:0;pointer-events:none;visibility:hidden;transition:opacity .22s, visibility .22s;
+  }
+  .backdrop.show{opacity:1;pointer-events:auto;visibility:visible;}
+  .sheet{
+    background:var(--panel);border:1px solid var(--line-2);border-radius:3px;
+    width:min(520px,100%);max-height:86vh;overflow-y:auto;padding:28px 28px 22px;
+    transform:translateY(8px);transition:transform .22s;
+  }
+  .backdrop.show .sheet{transform:translateY(0);}
+  .sheet h3{
+    font-family:var(--serif);font-weight:400;font-size:20px;margin:0 0 2px;
+  }
+  .sheet .sub{font-size:12px;color:var(--muted);margin-bottom:20px;}
+  .sheet .big{display:flex;align-items:baseline;gap:8px;}
+  .sheet .big .score-num{font-size:64px;}
+  .weakest{margin-top:20px;}
+  .weakest h4{font-size:12.5px;font-weight:600;color:var(--paper-dim);margin:0 0 8px;}
+  .weak-row{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:8px 0;border-top:1px solid var(--line);font-size:13px;
+  }
+  .weak-row .m{font-family:var(--num);font-variant-numeric:tabular-nums;color:var(--paper-dim);}
+  .weak-row .bar{flex:1;height:3px;background:rgba(233,227,213,.1);position:relative;min-width:40px;}
+  .weak-row .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--brass);}
+  .weak-row .r{font-family:var(--num);font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);width:34px;text-align:right;}
+  .sheet .actions{display:flex;gap:8px;margin-top:24px;}
+  .sheet .actions .btn{flex:1;}
+
+  @media (max-width:900px){
+    main{grid-template-columns:1fr;grid-template-rows:minmax(240px,52vh) 1fr;}
+    .stage{border-bottom:1px solid var(--line);}
+    .rail{border-left:0;}
+    .brand{padding-right:12px;font-size:16px;}
+    .piece-meta{display:none;}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none !important;}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">琴判</div>
+    <div class="piece">
+      <div class="piece-title" id="pieceTitle">还没有载入乐谱</div>
+      <div class="piece-meta" id="pieceMeta">支持 MusicXML 与 MIDI</div>
+    </div>
+    <div class="device">
+      <span class="led" id="led"></span>
+      <span id="deviceName">未连接电钢琴</span>
+      <select id="deviceSelect" hidden></select>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <canvas id="stage"></canvas>
+      <div class="progress" id="progress" style="width:0"></div>
+      <div class="hud">
+        <div class="hud-measure" id="hudMeasure"></div>
+        <div class="hud-hint" id="hudHint"></div>
+      </div>
+      <div class="stage-empty" id="stageEmpty">
+        <strong>把谱子放进来</strong>
+        <span>拖一个 MusicXML 或 MIDI 文件到窗口里，或者点右边「载入示例」先试试手感。</span>
+      </div>
+      <div class="toast" id="toast"></div>
+    </section>
+
+    <aside class="rail">
+      <section>
+        <h2>乐谱</h2>
+        <label class="drop" id="drop">
+          <b>选择或拖入文件</b>
+          <small>.musicxml / .xml / .mxl / .mid / .midi</small>
+          <input type="file" id="fileInput" accept=".xml,.musicxml,.mxl,.mid,.midi" hidden>
+        </label>
+        <div class="row">
+          <button class="btn" id="demoBtn">载入示例</button>
+          <button class="btn" id="handBtn" disabled>左右手：全部</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>自动弹奏</h2>
+        <div class="row">
+          <button class="btn primary" id="playBtn" disabled>播放</button>
+          <button class="btn" id="playStopBtn" disabled>停止</button>
+        </div>
+        <div class="play-bar">
+          <div class="play-track" id="playTrack" title="点击跳转"><i id="playFill"></i></div>
+          <div class="play-time" id="playTime">0:00 / 0:00</div>
+        </div>
+        <div class="play-options">
+          <label for="playSpeed">速度</label>
+          <select id="playSpeed">
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+          </select>
+          <label class="check"><input type="checkbox" id="playLoop">循环</label>
+        </div>
+        <p class="mode-hint" id="playHint">导入谱子后，可以在这里自动演奏一遍。</p>
+      </section>
+
+      <section>
+        <h2>输入方式</h2>
+        <div class="seg" role="group" aria-label="输入方式">
+          <button type="button" data-mode="midi" aria-pressed="true">电钢琴</button>
+          <button type="button" data-mode="mouse" aria-pressed="false">鼠标</button>
+          <button type="button" data-mode="keys" aria-pressed="false">电脑键盘</button>
+        </div>
+        <div class="group-line">
+          <span>当前组 <b id="groupNow">C4–B4</b></span>
+          <span class="group-note" id="groupNote">第 4 组</span>
+        </div>
+        <p class="mode-hint" id="modeHint"></p>
+        <div class="sound-row">
+          <label class="check"><input type="checkbox" id="soundCheck" checked>弹奏音效</label>
+          <input type="range" id="volRange" min="0" max="100" value="60" aria-label="音量">
+        </div>
+        <div class="sound-src" id="soundSrc">正在载入钢琴采样…</div>
+        <div class="sound-tip">空格键＝延音踏板（鼠标 / 键盘模式）</div>
+      </section>
+
+      <section>
+        <h2>练习范围</h2>
+        <div class="field">
+          <label for="fromMeasure">第</label>
+          <input type="number" id="fromMeasure" value="1" min="0" step="1">
+          <span class="dash">–</span>
+          <input type="number" id="toMeasure" value="1" min="0" step="1">
+          <label for="toMeasure">小节</label>
+        </div>
+        <label class="check"><input type="checkbox" id="loopCheck">循环练习这一段</label>
+        <label class="check"><input type="checkbox" id="strictCheck" checked>多弹的音也算错</label>
+        <div class="row">
+          <button class="btn primary" id="restartBtn" disabled>从头开始</button>
+          <button class="btn" id="skipBtn" disabled>跳过当前</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>这一遍</h2>
+        <div class="score-num"><span id="accNum">—</span><i>%</i></div>
+        <div class="score-cap" id="accCap">准确率</div>
+        <div class="metrics">
+          <div class="metric good"><span>弹对</span><b id="mCorrect">0</b></div>
+          <div class="metric bad"><span>错音</span><b id="mWrong">0</b></div>
+          <div class="metric warn"><span>漏音</span><b id="mMissed">0</b></div>
+          <div class="metric"><span>进度</span><b id="mProgress">0 / 0</b></div>
+        </div>
+      </section>
+
+      <section>
+        <details class="help">
+          <summary>怎么连我的电钢琴</summary>
+          <div class="help-body">
+            <b>Roland FP-30 / FP-30X</b>
+            <ol>
+              <li>用一根方口打印机线（FP-30）或 USB-C 数据线（FP-30X）把琴连到电脑，插在琴上标着 <b>COMPUTER</b> 的口。</li>
+              <li>打开琴的电源。Windows 会自动认成 USB MIDI 设备，不用装驱动。</li>
+              <li>刷新本页，右上角的灯变绿就说明认到了。若显示多个设备，在下拉框里选带 FP-30 的那个。</li>
+              <li>不要用蓝牙：蓝牙 MIDI 有几十毫秒延迟，判定节奏会偏。</li>
+            </ol>
+            <b>没有琴也能试</b>
+            <div style="margin-top:6px">右侧「输入方式」里切到<b>鼠标</b>：直接点屏幕上的琴键。
+            或切到<b>电脑键盘</b>：A S D F G H J 弹当前组的 7 个白键，按住 Shift 加半音；
+            一个「组」是一个八度（C 到 B），用数字键 1–7 换组，琴键下方那条铜色线标的就是当前组。</div>
+            <div style="margin-top:8px">需要 Chrome 或 Edge。若右上角显示「MIDI 不可用」，说明浏览器拦住了本地文件：
+            <b>双击同目录的「启动本地服务器.bat」</b>，它会起一个本地网页并自动用浏览器打开。</div>
+          </div>
+        </details>
+      </section>
+    </aside>
+  </main>
+</div>
+
+<div class="backdrop" id="backdrop">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="reportTitle">
+    <h3 id="reportTitle">这一遍的评定</h3>
+    <div class="sub" id="reportSub"></div>
+    <div class="big"><div class="score-num"><span id="rAcc">0</span><i>%</i></div></div>
+    <div class="score-cap" id="rCap">准确率</div>
+    <div class="metrics" id="rMetrics"></div>
+    <div class="weakest" id="rWeakest"></div>
+    <div class="actions">
+      <button class="btn primary" id="againBtn">再来一遍</button>
+      <button class="btn" id="closeBtn">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ==========================================================================
+   piano-core.js
+   钢琴跟弹判定核心 —— 不依赖 DOM，可在浏览器与 Node 中运行。
+
+   职责：
+     1. 解析 MusicXML（.xml / .mxl 内的 xml）与标准 MIDI（.mid）
+     2. 把音符整理成「事件」：同一时刻要按下的音组成一个和弦事件
+     3. 跟弹判定引擎：命中 / 错音 / 漏音 / 跳过，并可限定小节范围反复练习
+   ========================================================================== */
+'use strict';
+
+/* ---------------------------------------------------------------- 迷你 XML */
+/* 自己写一个容错的 XML 词法器，避免依赖 DOMParser（Node 里没有），
+   MusicXML 结构规整，这点代码足够可靠。 */
+
+function decodeEntities(s) {
+  if (s.indexOf('&') === -1) return s;
+  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, function (m, e) {
+    if (e === 'amp') return '&';
+    if (e === 'lt') return '<';
+    if (e === 'gt') return '>';
+    if (e === 'quot') return '"';
+    if (e === 'apos') return "'";
+    if (e[0] === '#') {
+      var code = e[1] === 'x' || e[1] === 'X'
+        ? parseInt(e.slice(2), 16)
+        : parseInt(e.slice(1), 10);
+      if (isFinite(code) && code >= 0 && code <= 0x10ffff) {
+        try { return String.fromCodePoint(code); } catch (err) { return m; }
+      }
+    }
+    return m;
+  });
+}
+
+function findTagEnd(src, start) {
+  var quote = null;
+  for (var i = start + 1; i < src.length; i++) {
+    var c = src[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '>') {
+      return i;
+    }
+  }
+  return src.length - 1;
+}
+
+function parseXml(src) {
+  src = src.replace(/^﻿/, '');
+  var root = { name: '#root', attrs: {}, children: [], text: '' };
+  var stack = [root];
+  var i = 0;
+  var n = src.length;
+
+  function top() { return stack[stack.length - 1]; }
+
+  while (i < n) {
+    var lt = src.indexOf('<', i);
+    if (lt === -1) { top().text += decodeEntities(src.slice(i)); break; }
+    if (lt > i) top().text += decodeEntities(src.slice(i, lt));
+
+    if (src.startsWith('<!--', lt)) {
+      var cend = src.indexOf('-->', lt);
+      i = cend === -1 ? n : cend + 3;
+      continue;
+    }
+    if (src.startsWith('<![CDATA[', lt)) {
+      var dend = src.indexOf(']]>', lt);
+      if (dend === -1) { top().text += src.slice(lt + 9); break; }
+      top().text += src.slice(lt + 9, dend);
+      i = dend + 3;
+      continue;
+    }
+    if (src.startsWith('<?', lt)) {
+      var pend = src.indexOf('?>', lt);
+      i = pend === -1 ? n : pend + 2;
+      continue;
+    }
+    if (src.startsWith('<!', lt)) {
+      // DOCTYPE，可能带内部子集 [...]
+      var j = lt + 2, depth = 0;
+      while (j < n) {
+        var ch = src[j];
+        if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+        else if (ch === '>' && depth <= 0) break;
+        j++;
+      }
+      i = j + 1;
+      continue;
+    }
+
+    var gt = findTagEnd(src, lt);
+    var raw = src.slice(lt + 1, gt);
+    i = gt + 1;
+
+    if (raw[0] === '/') {
+      var closeName = raw.slice(1).trim();
+      for (var k = stack.length - 1; k > 0; k--) {
+        if (stack[k].name === closeName) { stack.length = k; break; }
+      }
+      continue;
+    }
+
+    var selfClose = false;
+    var body = raw;
+    if (body.endsWith('/')) { selfClose = true; body = body.slice(0, -1); }
+
+    var m = /^\s*([^\s/>]+)([\s\S]*)$/.exec(body);
+    if (!m) continue;
+    var node = { name: m[1], attrs: {}, children: [], text: '' };
+    var attrRe = /([^\s=/]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    var am;
+    while ((am = attrRe.exec(m[2]))) {
+      node.attrs[am[1]] = decodeEntities(am[2] !== undefined ? am[2] : am[3]);
+    }
+    top().children.push(node);
+    if (!selfClose) stack.push(node);
+  }
+  return root;
+}
+
+function kid(node, name) {
+  if (!node) return null;
+  for (var i = 0; i < node.children.length; i++) {
+    if (node.children[i].name === name) return node.children[i];
+  }
+  return null;
+}
+function kids(node, name) {
+  if (!node) return [];
+  return node.children.filter(function (c) { return c.name === name; });
+}
+function txt(node) { return node ? String(node.text).trim() : ''; }
+function pathText() {
+  var node = arguments[0];
+  for (var i = 1; i < arguments.length; i++) {
+    node = kid(node, arguments[i]);
+    if (!node) return '';
+  }
+  return txt(node);
+}
+
+/* --------------------------------------------------------------- 音名工具 */
+
+var STEP_SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+var NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+function midiToName(midi) {
+  var n = ((Math.round(midi) % 12) + 12) % 12;
+  var oct = Math.floor(Math.round(midi) / 12) - 1;
+  return NAMES[n] + oct;
+}
+function isBlackKey(midi) {
+  var n = ((Math.round(midi) % 12) + 12) % 12;
+  return n === 1 || n === 3 || n === 6 || n === 8 || n === 10;
+}
+
+/* ------------------------------------------------------------- MusicXML */
+
+function parseMusicXML(src, options) {
+  options = options || {};
+  var root = parseXml(src);
+  var doc = kid(root, 'score-partwise');
+  if (!doc) {
+    if (kid(root, 'score-timewise')) {
+      throw new Error('这个 MusicXML 是 score-timewise 格式，当前版本只支持 partwise。用 MuseScore 打开后另存一次即可。');
+    }
+    throw new Error('没找到 <score-partwise>，这可能不是 MusicXML 文件。');
+  }
+
+  var title = pathText(doc, 'work', 'work-title') || pathText(doc, 'movement-title');
+  var notes = [];
+  var tempos = [];
+  var timeSigs = [];
+  var partNodes = kids(doc, 'part');
+
+  if (!partNodes.length) throw new Error('谱子里没有任何声部（<part>）。');
+
+  partNodes.forEach(function (part, partIndex) {
+    var cursor = 0;          // 单位：divisions
+    var divisions = 1;
+    var seq = 0;
+
+    kids(part, 'measure').forEach(function (measure) {
+      var rawNo = measure.attrs.number;
+      var parsedNo = parseInt(rawNo, 10);
+      var measureNo = isFinite(parsedNo) ? parsedNo : seq + 1;
+      seq++;
+
+      var lastNoteStart = 0;
+      var lastNoteDur = 0;
+
+      measure.children.forEach(function (node) {
+        if (node.name === 'attributes') {
+          var d = kid(node, 'divisions');
+          if (d) {
+            var dv = parseFloat(txt(d));
+            if (dv > 0) divisions = dv;
+          }
+          var t = kid(node, 'time');
+          if (t) {
+            var beatsN = parseFloat(txt(kid(t, 'beats')));
+            var beatType = parseFloat(txt(kid(t, 'beat-type')));
+            if (beatsN > 0 && beatType > 0) {
+              timeSigs.push({ beats: cursor / divisions, num: beatsN, den: beatType });
+            }
+          }
+          return;
+        }
+
+        if (node.name === 'backup') {
+          cursor -= parseFloat(txt(kid(node, 'duration'))) || 0;
+          return;
+        }
+        if (node.name === 'forward') {
+          cursor += parseFloat(txt(kid(node, 'duration'))) || 0;
+          return;
+        }
+
+        if (node.name === 'direction' || node.name === 'sound') {
+          var sound = node.name === 'sound' ? node : kid(node, 'sound');
+          var bpm = null;
+          if (sound && sound.attrs.tempo) bpm = parseFloat(sound.attrs.tempo);
+          if (!bpm) {
+            var met = kid(node, 'metronome');
+            if (met) {
+              var pm = parseFloat(txt(kid(met, 'per-minute')));
+              var unit = txt(kid(met, 'beat-unit'));
+              var mult = unit === 'half' ? 2 : unit === 'eighth' ? 0.5
+                : unit === 'whole' ? 4 : unit === '16th' ? 0.25 : 1;
+              if (pm > 0) bpm = pm * mult;
+            }
+          }
+          if (bpm > 0) tempos.push({ beats: cursor / divisions, bpm: bpm });
+          return;
+        }
+
+        if (node.name !== 'note') return;
+
+        var isChord = !!kid(node, 'chord');
+        var isGrace = !!kid(node, 'grace');
+        var isCue = !!kid(node, 'cue');
+        var isRest = !!kid(node, 'rest');
+        var durDiv = parseFloat(txt(kid(node, 'duration'))) || 0;
+
+        var startDiv;
+        if (isChord) {
+          startDiv = lastNoteStart;
+        } else {
+          startDiv = cursor;
+          cursor += isGrace ? 0 : durDiv;
+          lastNoteStart = startDiv;
+          lastNoteDur = durDiv;
+        }
+        if (isRest || isCue) return;
+
+        var pitch = kid(node, 'pitch');
+        if (!pitch) return;
+
+        var step = txt(kid(pitch, 'step')).toUpperCase();
+        var octave = parseInt(txt(kid(pitch, 'octave')), 10);
+        var alter = parseFloat(txt(kid(pitch, 'alter'))) || 0;
+        if (!(step in STEP_SEMI) || !isFinite(octave)) return;
+
+        var midi = (octave + 1) * 12 + STEP_SEMI[step] + alter;
+        if (midi < 0 || midi > 127) return;
+
+        var voice = txt(kid(node, 'voice')) || '1';
+        var staff = parseInt(txt(kid(node, 'staff')) || '1', 10) || 1;
+        var tieTypes = kids(node, 'tie').map(function (t) { return t.attrs.type; });
+
+        notes.push({
+          midi: Math.round(midi),
+          startBeats: startDiv / divisions,
+          durBeats: (isChord ? (lastNoteDur || durDiv) : durDiv) / divisions,
+          measure: measureNo,
+          staff: staff,
+          voice: voice,
+          part: partIndex,
+          grace: isGrace,
+          tieStart: tieTypes.indexOf('start') !== -1,
+          tieStop: tieTypes.indexOf('stop') !== -1
+        });
+      });
+    });
+  });
+
+  if (!notes.length) throw new Error('谱子里没有读到任何音符。请确认文件不是空谱或只有休止符。');
+
+  return finalize({
+    title: title || options.fallbackTitle || '未命名乐谱',
+    notes: notes,
+    tempos: tempos,
+    timeSigs: timeSigs,
+    source: 'musicxml'
+  });
+}
+
+/* ------------------------------------------------------------------ MIDI */
+
+function parseMidi(buffer, options) {
+  options = options || {};
+  var data = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+
+  function u16(p) { return (data[p] << 8) | data[p + 1]; }
+  function u32(p) {
+    return ((data[p] << 24) | (data[p + 1] << 16) | (data[p + 2] << 8) | data[p + 3]) >>> 0;
+  }
+  function tag(p) {
+    return String.fromCharCode(data[p], data[p + 1], data[p + 2], data[p + 3]);
+  }
+  function readVar(p, limit) {
+    var value = 0, b, count = 0;
+    do {
+      if (p >= limit) return { value: value, next: p };
+      b = data[p++];
+      value = (value << 7) | (b & 0x7f);
+      count++;
+    } while ((b & 0x80) && count < 4);
+    return { value: value, next: p };
+  }
+
+  if (data.length < 14 || tag(0) !== 'MThd') {
+    throw new Error('这不是有效的 MIDI 文件（缺少 MThd 头）。');
+  }
+  var headerLen = u32(4);
+  var division = u16(12);
+  if (division & 0x8000) {
+    throw new Error('这个 MIDI 用的是 SMPTE 时间格式，暂不支持。用打谱软件重新导出即可。');
+  }
+  if (!division) throw new Error('MIDI 文件的时间分辨率（division）为 0，无法解析。');
+
+  var pos = 8 + headerLen;
+  var tracks = [];
+  while (pos + 8 <= data.length) {
+    var id = tag(pos);
+    var len = u32(pos + 4);
+    var bodyStart = pos + 8;
+    if (id === 'MTrk') tracks.push({ start: bodyStart, end: Math.min(bodyStart + len, data.length) });
+    pos = bodyStart + len;
+  }
+  if (!tracks.length) throw new Error('MIDI 文件里没有音轨（MTrk）。');
+
+  var tempoEvents = [];
+  var timeSigs = [];
+  var notes = [];
+
+  tracks.forEach(function (tr, trackIndex) {
+    var p = tr.start;
+    var running = 0;
+    var tick = 0;
+    var active = {};
+    var lastTick = 0;
+
+    function closeNote(midi, atTick) {
+      var queue = active[midi];
+      if (!queue || !queue.length) return;
+      var on = queue.shift();
+      if (atTick > on.tick) {
+        notes.push({
+          midi: midi,
+          startBeats: on.tick / division,
+          durBeats: (atTick - on.tick) / division,
+          measure: 0,
+          staff: trackIndex,
+          voice: String(trackIndex),
+          part: trackIndex,
+          track: trackIndex,
+          grace: false,
+          tieStart: false,
+          tieStop: false
+        });
+      }
+    }
+
+    while (p < tr.end) {
+      var delta = readVar(p, tr.end);
+      tick += delta.value;
+      p = delta.next;
+      if (p >= tr.end) break;
+      lastTick = tick;
+
+      var status = data[p];
+      if (status & 0x80) { p++; running = status; } else { status = running; }
+      if (!status) break;
+
+      if (status === 0xff) {
+        var meta = data[p++];
+        var lb = readVar(p, tr.end);
+        var len2 = lb.value;
+        p = lb.next;
+        if (meta === 0x51 && len2 >= 3) {
+          var us = (data[p] << 16) | (data[p + 1] << 8) | data[p + 2];
+          if (us > 0) tempoEvents.push({ tick: tick, bpm: 60000000 / us });
+        } else if (meta === 0x58 && len2 >= 2) {
+          timeSigs.push({ tick: tick, num: data[p], den: Math.pow(2, data[p + 1]) });
+        }
+        p += len2;
+        if (meta === 0x2f) break;
+        continue;
+      }
+
+      if (status === 0xf0 || status === 0xf7) {
+        var sl = readVar(p, tr.end);
+        p = sl.next + sl.value;
+        continue;
+      }
+
+      var type = status & 0xf0;
+      if (type === 0x90) {
+        var noteOn = data[p];
+        var vel = data[p + 1];
+        p += 2;
+        if (vel > 0) {
+          (active[noteOn] = active[noteOn] || []).push({ tick: tick, vel: vel });
+        } else {
+          closeNote(noteOn, tick);
+        }
+      } else if (type === 0x80) {
+        var noteOff = data[p];
+        p += 2;
+        closeNote(noteOff, tick);
+      } else if (type === 0xc0 || type === 0xd0) {
+        p += 1;
+      } else {
+        p += 2;
+      }
+    }
+
+    // 收尾：未关闭的音符按最后时刻结束
+    Object.keys(active).forEach(function (k) {
+      var queue = active[k];
+      while (queue.length) closeNote(parseInt(k, 10), Math.max(lastTick, queue[0].tick + 1));
+    });
+  });
+
+  if (!notes.length) throw new Error('MIDI 里没有音符事件。');
+
+  var tempos = tempoEvents.map(function (t) { return { beats: t.tick / division, bpm: t.bpm }; });
+  var sigs = timeSigs.map(function (t) { return { beats: t.tick / division, num: t.num, den: t.den }; });
+
+  var score = finalize({
+    title: options.fallbackTitle || '未命名乐谱',
+    notes: notes,
+    tempos: tempos,
+    timeSigs: sigs,
+    source: 'midi'
+  });
+
+  // MIDI 没有小节号，用拍号推算
+  fillMidiMeasures(score);
+  return score;
+}
+
+function fillMidiMeasures(score) {
+  var sigs = score.timeSigs.slice().sort(function (a, b) { return a.beats - b.beats; });
+  if (!sigs.length) sigs = [{ beats: 0, num: 4, den: 4 }];
+  if (sigs[0].beats > 0) sigs.unshift({ beats: 0, num: sigs[0].num, den: sigs[0].den });
+
+  var starts = [];
+  var beat = 0;
+  var guard = 0;
+  while (beat <= score.endBeats + 0.001 && guard++ < 20000) {
+    starts.push(beat);
+    var cur = sigs[0];
+    for (var i = 0; i < sigs.length; i++) {
+      if (sigs[i].beats <= beat + 1e-9) cur = sigs[i];
+    }
+    var lenBeats = cur.num * (4 / cur.den);
+    if (!(lenBeats > 0)) lenBeats = 4;
+    beat += lenBeats;
+  }
+
+  score.measureStarts = starts;
+  score.measureCount = starts.length;
+  score.events.forEach(function (ev) {
+    var idx = 0;
+    for (var i = 0; i < starts.length; i++) {
+      if (starts[i] <= ev.beats + 1e-9) idx = i; else break;
+    }
+    ev.measure = idx + 1;
+    ev.notes.forEach(function (n) { if (!n.measure) n.measure = idx + 1; });
+  });
+}
+
+/* ------------------------------------------------------ 组装成统一乐谱 */
+
+function mergeTies(notes) {
+  var sorted = notes.slice().sort(function (a, b) {
+    return a.startBeats - b.startBeats || a.midi - b.midi;
+  });
+  var open = {};
+  var keep = [];
+  sorted.forEach(function (n) {
+    var key = n.part + '|' + n.voice + '|' + n.midi;
+    var prev = open[key];
+    if (n.tieStop && prev && Math.abs(prev.startBeats + prev.durBeats - n.startBeats) < 1e-6) {
+      prev.durBeats += n.durBeats;
+      if (n.tieStart) open[key] = prev;
+      else delete open[key];
+      return;
+    }
+    keep.push(n);
+    if (n.tieStart) open[key] = n;
+    else delete open[key];
+  });
+  return keep;
+}
+
+function buildTempoMap(tempos) {
+  var list = (tempos || [])
+    .filter(function (t) { return t && isFinite(t.beats) && isFinite(t.bpm) && t.bpm > 0; })
+    .sort(function (a, b) { return a.beats - b.beats; });
+
+  var out = [];
+  list.forEach(function (t) {
+    var beat = Math.max(0, t.beats);
+    if (out.length && Math.abs(out[out.length - 1].beats - beat) < 1e-9) out[out.length - 1] = { beats: beat, bpm: t.bpm };
+    else out.push({ beats: beat, bpm: t.bpm });
+  });
+  if (!out.length) out.push({ beats: 0, bpm: 120 });
+  else if (out[0].beats > 0) out.unshift({ beats: 0, bpm: out[0].bpm });
+  return out;
+}
+
+function secAtBeats(beats, map) {
+  var sec = 0;
+  for (var i = 0; i < map.length; i++) {
+    var a = map[i];
+    var nextBeat = i + 1 < map.length ? map[i + 1].beats : Infinity;
+    if (beats <= a.beats) return sec;
+    var upto = Math.min(beats, nextBeat);
+    sec += (upto - a.beats) * (60 / a.bpm);
+    if (beats <= nextBeat) return sec;
+  }
+  return sec;
+}
+
+function finalize(raw) {
+  var notes = mergeTies(raw.notes).filter(function (n) { return !n.grace; });
+
+  if (!notes.length) throw new Error('剔除装饰音后没有可判定的音符。');
+
+  var minMidi = 127, maxMidi = 0, endBeats = 0;
+  notes.forEach(function (n) {
+    if (n.midi < minMidi) minMidi = n.midi;
+    if (n.midi > maxMidi) maxMidi = n.midi;
+    var end = n.startBeats + Math.max(n.durBeats, 0);
+    if (end > endBeats) endBeats = end;
+  });
+
+  var tempos = buildTempoMap(raw.tempos);
+
+  var groups = {};
+  notes.forEach(function (n) {
+    var key = n.startBeats.toFixed(6);
+    if (!groups[key]) {
+      groups[key] = {
+        beats: n.startBeats,
+        notes: [],
+        midis: [],
+        measure: n.measure,
+        durBeats: 0,
+        staffs: {}
+      };
+    }
+    var g = groups[key];
+    g.notes.push(n);
+    g.staffs[n.staff] = true;
+    if (n.midi > 0 && g.midis.indexOf(n.midi) === -1) g.midis.push(n.midi);
+    g.durBeats = Math.max(g.durBeats, n.durBeats);
+    if (n.measure != null) {
+      if (g.measure == null) g.measure = n.measure;
+      else g.measure = Math.min(g.measure, n.measure);
+    }
+  });
+
+  var events = Object.keys(groups).map(function (k) { return groups[k]; })
+    .filter(function (g) { return g.midis.length > 0; })
+    .sort(function (a, b) { return a.beats - b.beats; });
+
+  if (!events.length) throw new Error('没有可判定的和弦事件。');
+
+  events.forEach(function (ev, i) {
+    ev.index = i;
+    ev.sec = secAtBeats(ev.beats, tempos);
+    ev.beatGap = i + 1 < events.length
+      ? Math.max(events[i + 1].beats - ev.beats, 0.0001)
+      : Math.max(ev.durBeats, 0.25);
+    ev.midis.sort(function (a, b) { return a - b; });
+  });
+
+  var staffKeys = Object.keys(events.reduce(function (acc, ev) {
+    Object.keys(ev.staffs).forEach(function (s) { acc[s] = 1; });
+    return acc;
+  }, {})).map(Number).sort();
+
+  var measures = events.map(function (e) { return e.measure; }).filter(function (m) { return m != null; });
+  var measureMin = measures.length ? Math.min.apply(null, measures) : 1;
+  var measureMax = measures.length ? Math.max.apply(null, measures) : 1;
+
+  return {
+    title: raw.title,
+    source: raw.source,
+    notes: notes,
+    events: events,
+    tempos: tempos,
+    timeSigs: raw.timeSigs || [],
+    measureStarts: null,
+    minMidi: minMidi,
+    maxMidi: maxMidi,
+    endBeats: endBeats,
+    endSec: secAtBeats(endBeats, tempos),
+    staves: staffKeys,
+    measureMin: measureMin,
+    measureMax: measureMax,
+    noteCount: notes.length
+  };
+}
+
+/* ------------------------------------------------------- 按手拆分 / 筛选 */
+
+function applyHand(score, hand) {
+  if (!score || !hand || hand === 'all') return score;
+  var staves = score.staves;
+  if (!staves || staves.length < 2) return score;
+
+  var target = hand === 'left' ? staves[1] : staves[0];
+  var filtered = score.notes.filter(function (n) { return n.staff === target; });
+  if (!filtered.length) return score;
+
+  return finalize({
+    title: score.title,
+    source: score.source,
+    notes: filtered,
+    tempos: score.tempos.map(function (t) { return { beats: t.beats, bpm: t.bpm }; }),
+    timeSigs: score.timeSigs
+  });
+}
+
+/* ============================================================ 判定引擎 */
+
+function Coach(score, options) {
+  options = options || {};
+  this.score = score;
+  this.lookahead = options.lookahead || 6;
+  this.strict = options.strict !== false;
+  this.range = { from: 0, to: Math.max(0, score.events.length - 1) };
+  this.passes = 0;
+  this.bestAccuracy = 0;
+  this.setRange(this.range.from, this.range.to);
+}
+
+Coach.prototype.setRange = function (fromIdx, toIdx) {
+  var events = this.score.events;
+  fromIdx = Math.max(0, Math.min(fromIdx | 0, events.length - 1));
+  toIdx = Math.max(fromIdx, Math.min(toIdx | 0, events.length - 1));
+  this.range = { from: fromIdx, to: toIdx };
+  this.active = events.slice(fromIdx, toIdx + 1);
+  this.reset();
+};
+
+Coach.prototype.reset = function () {
+  var self = this;
+  this.active.forEach(function (ev, i) {
+    ev._remaining = new Set(ev.midis);
+    ev._status = 'pending';
+    ev._hits = 0;
+    ev._hitTime = null;
+    ev._localIndex = i;
+  });
+  this.p = 0;
+  this.started = false;
+  this.t0 = null;
+  this.lastNoteTime = null;
+  this.stats = { correct: 0, wrong: 0, missed: 0, extra: 0, total: 0, jumps: 0 };
+  this.timeline = [];     // {index, time, beats}
+  this.finished = false;
+  this.active.forEach(function (ev) { self.stats.total += ev.midis.length; });
+  return this;
+};
+
+Coach.prototype.isComplete = function () {
+  return this.p >= this.active.length;
+};
+
+Coach.prototype.currentEvent = function () {
+  return this.p < this.active.length ? this.active[this.p] : null;
+};
+
+Coach.prototype.advance = function () {
+  while (this.p < this.active.length && this.active[this.p]._status === 'hit') this.p++;
+  if (this.p >= this.active.length) this.finished = true;
+};
+
+Coach.prototype.markHit = function (ev, midi, time) {
+  if (!ev._remaining.has(midi)) return false;
+  ev._remaining.delete(midi);
+  ev._hits++;
+  this.stats.correct++;
+  if (ev._hitTime == null) ev._hitTime = time;
+  if (ev._remaining.size === 0) ev._status = 'hit';
+  else ev._status = 'partial';
+  return true;
+};
+
+Coach.prototype.markMissed = function (ev) {
+  if (ev._status === 'hit' || ev._status === 'missed') return;
+  this.stats.missed += ev._remaining.size;
+  ev._missedList = ev.midis.filter(function (m) { return ev._remaining.has(m); });
+  ev._remaining.clear();
+  ev._status = 'missed';
+};
+
+/**
+ * 收到一个琴键按下事件。
+ * @returns {{type:'hit'|'jump'|'wrong'|'extra'|'done', midi:number, event?:object}}
+ */
+Coach.prototype.noteOn = function (midi, time) {
+  midi = Math.round(midi);
+  if (time == null) time = Date.now();
+
+  if (this.finished) {
+    this.stats.extra++;
+    if (this.strict) this.stats.wrong++;
+    return { type: 'extra', midi: midi };
+  }
+  if (!this.started) {
+    this.started = true;
+    this.t0 = time;
+  }
+  this.lastNoteTime = time;
+
+  var p = this.p;
+  var cur = this.active[p];
+
+  if (cur && cur._remaining.has(midi)) {
+    this.markHit(cur, midi, time);
+    this.timeline.push({ index: cur._localIndex, time: time, beats: cur.beats });
+    if (cur._remaining.size === 0) this.advance();
+    return { type: 'hit', midi: midi, event: cur };
+  }
+
+  // 允许跳：往后找还有没有这个音（漏弹了中间的东西 / 手误跳小节）
+  var limit = Math.min(this.active.length, p + 1 + this.lookahead);
+  for (var q = p + 1; q < limit; q++) {
+    if (this.active[q]._remaining.has(midi)) {
+      var skipped = 0;
+      for (var r = p; r < q; r++) {
+        if (this.active[r]._status !== 'hit') { this.markMissed(this.active[r]); skipped++; }
+      }
+      var target = this.active[q];
+      this.markHit(target, midi, time);
+      this.p = q;
+      this.timeline.push({ index: target._localIndex, time: time, beats: target.beats });
+      if (target._remaining.size === 0) this.advance();
+      this.stats.jumps++;
+      return { type: 'jump', midi: midi, event: target, skipped: skipped };
+    }
+  }
+
+  this.stats.extra++;
+  if (this.strict) this.stats.wrong++;
+  if (cur) cur._wrong = (cur._wrong || 0) + 1;
+  return { type: 'wrong', midi: midi, event: cur || null };
+};
+
+/** 手动跳过当前事件（卡住时用） */
+Coach.prototype.skipCurrent = function () {
+  if (this.finished) return;
+  var ev = this.active[this.p];
+  if (!ev) return;
+  this.markMissed(ev);
+  this.p++;
+  this.advance();
+};
+
+/** 跳过到指定小节起点 */
+Coach.prototype.jumpToMeasure = function (measure) {
+  for (var i = 0; i < this.active.length; i++) {
+    if (this.active[i].measure >= measure) {
+      for (var r = this.p; r < i; r++) this.markMissed(this.active[r]);
+      this.p = i;
+      return;
+    }
+  }
+};
+
+Coach.prototype.progress = function () {
+  if (!this.active.length) return 0;
+  return Math.min(1, this.p / this.active.length);
+};
+
+/** 节奏稳定性：把用户的实际节奏按整体速度缩放后再比 */
+Coach.prototype.rhythm = function () {
+  var tl = this.timeline;
+  if (tl.length < 4) return null;
+
+  var userSpan = tl[tl.length - 1].time - tl[0].time;
+  var beatSpan = tl[tl.length - 1].beats - tl[0].beats;
+  if (!(userSpan > 0) || !(beatSpan > 0)) return null;
+
+  var msPerBeat = userSpan / beatSpan;
+  var errs = [];
+  for (var i = 1; i < tl.length; i++) {
+    var dt = tl[i].time - tl[i - 1].time;
+    var db = tl[i].beats - tl[i - 1].beats;
+    if (db <= 0) continue;
+    errs.push(Math.abs(dt - db * msPerBeat));
+  }
+  if (!errs.length) return null;
+
+  errs.sort(function (a, b) { return a - b; });
+  var median = errs[Math.floor(errs.length / 2)];
+  var mean = errs.reduce(function (s, v) { return s + v; }, 0) / errs.length;
+
+  return {
+    bpm: Math.round(60000 / msPerBeat),
+    driftMs: Math.round(mean),
+    medianMs: Math.round(median),
+    samples: errs.length
+  };
+};
+
+Coach.prototype.report = function () {
+  var self = this;
+  var byMeasure = {};
+  this.active.forEach(function (ev) {
+    var key = ev.measure != null ? ev.measure : '?';
+    if (!byMeasure[key]) byMeasure[key] = { measure: key, total: 0, correct: 0, wrong: 0, missed: 0 };
+    var m = byMeasure[key];
+    m.total += ev.midis.length;
+    m.correct += ev._hits;
+    m.missed += (ev._missedList ? ev._missedList.length : 0);
+    m.wrong += ev._wrong || 0;
+  });
+
+  var accuracy = this.stats.total
+    ? Math.max(0, Math.round((this.stats.correct / this.stats.total) * 100))
+    : 0;
+
+  var weakest = Object.keys(byMeasure).map(function (k) { return byMeasure[k]; })
+    .filter(function (m) { return m.total > 0; })
+    .map(function (m) {
+      m.rate = Math.round((m.correct - m.wrong * 0.5) / m.total * 100);
+      return m;
+    })
+    .sort(function (a, b) { return a.rate - b.rate; })
+    .slice(0, 5);
+
+  return {
+    stats: this.stats,
+    accuracy: accuracy,
+    rhythm: this.rhythm(),
+    byMeasure: byMeasure,
+    weakest: weakest,
+    finished: this.finished,
+    progress: this.progress(),
+    passed: accuracy >= (this.passThreshold || 90)
+  };
+};
+
+Coach.prototype.passResult = function () {
+  var r = this.report();
+  this.passes++;
+  if (r.accuracy > this.bestAccuracy) this.bestAccuracy = r.accuracy;
+  return r;
+};
+
+/* ------------------------------------------------------------- 导出 */
+
+var PianoCore = {
+  parseXml: parseXml,
+  parseMusicXML: parseMusicXML,
+  parseMidi: parseMidi,
+  applyHand: applyHand,
+  Coach: Coach,
+  midiToName: midiToName,
+  isBlackKey: isBlackKey,
+  secAtBeats: secAtBeats
+};
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = PianoCore;
+} else if (typeof window !== 'undefined') {
+  window.PianoCore = PianoCore;
+}
+
+</script>
+
+<script src="piano-samples.js"></script>
+
+<script>
+(function () {
+  'use strict';
+  var core = window.PianoCore;
+  var $ = function (id) { return document.getElementById(id); };
+
+  var canvas = $('stage');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var UI_FONT = getComputedStyle(document.body).fontFamily;
+
+  var CFG = {
+    visibleBeats: 6,
+    keyAreaRatio: 0.24,
+    keyAreaMax: 118,
+    keyAreaMin: 64,
+    noteFade: 0.42
+  };
+
+  var state = {
+    rawScore: null,
+    score: null,
+    hand: 'all',
+    inputMode: 'midi',
+    userChoseMode: false,
+    group: 4,
+    pointerNote: null,
+    coach: null,
+    measureLines: [],
+    layout: null,
+    viewBeat: 0,
+    targetBeat: 0,
+    flashes: [],
+    pressed: {},
+    autoPressed: {},
+    loop: false,
+    strict: true,
+    finishedHandled: false,
+    rangeFrom: 1,
+    rangeTo: 1
+  };
+
+  /* ------------------------------------------------------------ 画布尺寸 */
+  var dpr = 1;
+  var W = 0, H = 0;
+  var MAX_CANVAS_PIXELS = 6e6;
+  var kbCanvas = document.createElement('canvas');
+  var kbCtx = kbCanvas.getContext('2d', { alpha: false });
+  var kbDirty = true;
+  var kbLayout = null, kbCacheDpr = 0, kbCacheW = 0, kbCacheH = 0;
+
+  function resize() {
+    var r = canvas.getBoundingClientRect();
+    var w = Math.max(1, Math.round(r.width));
+    var h = Math.max(1, Math.round(r.height));
+    var ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (w * h * ratio * ratio > MAX_CANVAS_PIXELS) {
+      ratio = Math.max(1, Math.sqrt(MAX_CANVAS_PIXELS / (w * h)));
+    }
+    if (w === W && h === H && state.layout && Math.abs(ratio - dpr) < 0.01) return;
+    W = w;
+    H = h;
+    dpr = ratio;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    buildLayout();
+  }
+  window.addEventListener('resize', resize);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(function () { resize(); }).observe(canvas.parentElement || canvas);
+  }
+
+  /* ------------------------------------------------------------ 音域布局 */
+  function buildLayout() {
+    var lo, hi;
+    if (state.score) {
+      var s = state.score;
+      lo = Math.max(21, s.minMidi - 2);
+      hi = Math.min(108, s.maxMidi + 2);
+      if (hi - 12 < lo) hi = Math.min(108, lo + 12);
+    } else {
+      lo = 36;
+      hi = 84;
+    }
+
+    var whites = 0;
+    for (var m = lo; m <= hi; m++) if (!core.isBlackKey(m)) whites++;
+    var w = W / Math.max(1, whites);
+
+    var xs = {};
+    var wi = 0;
+    for (var k = lo; k <= hi; k++) {
+      if (!core.isBlackKey(k)) { xs[k] = { x: wi * w, w: w, white: true }; wi++; }
+    }
+    var running = 0;
+    for (var b = lo; b <= hi; b++) {
+      if (core.isBlackKey(b)) {
+        xs[b] = { x: running * w - w * 0.31, w: w * 0.62, white: false };
+      } else {
+        running++;
+      }
+    }
+    state.layout = { lo: lo, hi: hi, whiteW: w, xs: xs };
+    kbDirty = true;
+  }
+
+  function keyRect(midi) {
+    var L = state.layout;
+    if (!L) return null;
+    if (midi < L.lo || midi > L.hi) return null;
+    return L.xs[midi] || null;
+  }
+
+  /* ------------------------------------------------------------ 小节网格 */
+  function buildMeasureLines() {
+    var ev = state.score.events;
+    var lines = [];
+    var prev = null;
+    for (var i = 0; i < ev.length; i++) {
+      var m = ev[i].measure;
+      if (m !== prev) { lines.push({ beat: ev[i].beats, measure: m }); prev = m; }
+    }
+    for (var j = 0; j < lines.length; j++) {
+      if (j + 1 < lines.length) lines[j].len = lines[j + 1].beat - lines[j].beat;
+      else {
+        var sig = state.score.timeSigs.length ? state.score.timeSigs[0] : { num: 4, den: 4 };
+        lines[j].len = Math.max(1, sig.num * (4 / sig.den));
+      }
+    }
+    state.measureLines = lines;
+  }
+
+  function beatsPerMeasureAt(beat) {
+    var sigs = state.score.timeSigs;
+    if (!sigs || !sigs.length) return 4;
+    var chosen = sigs[0];
+    for (var i = 0; i < sigs.length; i++) if (sigs[i].beats <= beat + 1e-9) chosen = sigs[i];
+    return Math.max(1, chosen.num * (4 / chosen.den));
+  }
+
+  /* ---------------------------------------------------------------- 绘制 */
+  var lastFrame = 0;
+  var frameCredit = 0;
+  var FRAME_STEP = 1 / 60;
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = lastFrame ? (now - lastFrame) / 1000 : 0.016;
+    lastFrame = now;
+    if (dt > 0.1) dt = 0.1;
+    frameCredit += dt;
+    if (frameCredit < FRAME_STEP - 0.0005) return;
+    var step = Math.min(0.05, frameCredit);
+    frameCredit -= FRAME_STEP;
+    if (frameCredit > 0.05) frameCredit = 0.05;
+    animate(step);
+    paint(now);
+  }
+
+  function animate(dt) {
+    if (typeof Playback !== 'undefined' && Playback.isActive()) {
+      Playback.frame();
+    } else {
+      var diff = state.targetBeat - state.viewBeat;
+      if (Math.abs(diff) < 0.002) {
+        state.viewBeat = state.targetBeat;
+      } else if (Math.abs(diff) > 6) {
+        state.viewBeat = state.targetBeat;
+      } else {
+        state.viewBeat += diff * Math.min(1, dt * 9);
+      }
+    }
+    if (state.flashes.length) {
+      state.flashes = state.flashes.filter(function (f) { return Date.now() - f.t0 < 420; });
+    }
+  }
+
+  function paint(now) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var K = Math.max(CFG.keyAreaMin, Math.min(H * CFG.keyAreaRatio, CFG.keyAreaMax));
+    var playY = H - K - 1;
+
+    ctx.fillStyle = '#0a0f11';
+    ctx.fillRect(0, 0, W, H);
+
+    if (!state.score || !state.layout) {
+      drawKeyboardEmpty(playY, K);
+      drawPlayhead(playY);
+      return;
+    }
+
+    var vis = CFG.visibleBeats;
+    var pxPerBeat = playY / vis;
+
+    drawGrid(playY, pxPerBeat);
+    drawNotes(playY, pxPerBeat, now);
+    drawPlayhead(playY);
+    ensureKeyboardBase(K);
+    ctx.drawImage(kbCanvas, 0, playY, W, K);
+    drawKeyboardOverlay(playY, K);
+  }
+
+  function beatToY(beat, playY, pxPerBeat) {
+    return playY - (beat - state.viewBeat) * pxPerBeat;
+  }
+
+  function drawGrid(playY, pxPerBeat) {
+    var lines = state.measureLines;
+    var s = state.score;
+    var top = Math.min(0, playY - CFG.visibleBeats * pxPerBeat);
+    var bottom = playY;
+
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      var y = beatToY(ln.beat, playY, pxPerBeat);
+      if (y < top - pxPerBeat * 3 || y > bottom + 4) continue;
+
+      ctx.fillStyle = 'rgba(233,227,213,.10)';
+      ctx.fillRect(0, Math.round(y) + .5, W, 1);
+
+      ctx.fillStyle = 'rgba(233,227,213,.30)';
+      ctx.font = '10px ' + UI_FONT;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(String(ln.measure), 8, y - 4);
+
+      var bpm = beatsPerMeasureAt(ln.beat);
+      for (var k = 1; k < bpm; k++) {
+        var yb = beatToY(ln.beat + (ln.len / bpm) * k, playY, pxPerBeat);
+        if (yb < top || yb > bottom) continue;
+        ctx.fillStyle = 'rgba(233,227,213,.035)';
+        ctx.fillRect(0, Math.round(yb) + .5, W, 1);
+      }
+    }
+  }
+
+  var NOTE_COLORS = {
+    hit: { fill: 'rgba(99,195,154,.85)', stroke: 'rgba(99,195,154,1)' },
+    now: { fill: 'rgba(216,168,80,.88)', stroke: 'rgba(232,190,116,1)' },
+    missed: { fill: 'rgba(217,106,95,.14)', stroke: 'rgba(217,106,95,.75)' },
+    past: { fill: 'rgba(233,227,213,.10)', stroke: 'rgba(233,227,213,.16)' },
+    future: { fill: 'rgba(233,227,213,.26)', stroke: 'rgba(233,227,213,.40)' }
+  };
+
+  function noteColor(kind) {
+    return NOTE_COLORS[kind] || NOTE_COLORS.future;
+  }
+
+  function roundRectPath(c, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    roundRectPath(ctx, x, y, w, h, r);
+  }
+
+  function drawNotes(playY, pxPerBeat, now) {
+    var coach = state.coach;
+    if (!coach) return;
+    var events = coach.active;
+    var p = coach.p;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, playY + 1);
+    ctx.clip();
+
+    var beatLo = state.viewBeat - 1.2;
+    var beatHi = state.viewBeat + CFG.visibleBeats + 1.5;
+
+    for (var i = Math.max(0, p - 1); i < events.length; i++) {
+      var ev = events[i];
+      if (ev.beats > beatHi) break;
+      if (ev.beats < beatLo - 2) continue;
+
+      var y = beatToY(ev.beats, playY, pxPerBeat);
+      var h = Math.max(9, Math.min(ev.durBeats * pxPerBeat * 0.9, pxPerBeat * 2.5));
+
+      for (var n = 0; n < ev.midis.length; n++) {
+        var midi = ev.midis[n];
+        var rect = keyRect(midi);
+        if (!rect) continue;
+
+        var kind;
+        if (i < p) kind = 'past';
+        else if (i === p) kind = ev._remaining.has(midi) ? 'now' : 'hit';
+        else if (ev._status === 'missed') kind = 'missed';
+        else kind = 'future';
+
+        var col = noteColor(kind);
+        var x = rect.x;
+        var w = rect.w;
+
+        if (kind === 'now') {
+          ctx.fillStyle = 'rgba(216,168,80,.13)';
+          roundRect(x - 2, y - h - 2, Math.max(4, w + 2), h + 4, 5);
+          ctx.fill();
+        }
+        ctx.fillStyle = col.fill;
+        roundRect(x + 1, y - h, Math.max(2, w - 2), h, 3);
+        ctx.fill();
+
+        if (kind === 'missed') {
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = col.stroke;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (kind === 'now' || kind === 'hit') {
+          ctx.strokeStyle = col.stroke;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  var playheadGrad = null, playheadGradY = null;
+
+  function drawPlayhead(playY) {
+    if (!playheadGrad || playheadGradY !== playY) {
+      playheadGrad = ctx.createLinearGradient(0, playY - 18, 0, playY);
+      playheadGrad.addColorStop(0, 'rgba(216,168,80,0)');
+      playheadGrad.addColorStop(1, 'rgba(216,168,80,.13)');
+      playheadGradY = playY;
+    }
+    ctx.fillStyle = playheadGrad;
+    ctx.fillRect(0, playY - 18, W, 18);
+
+    ctx.fillStyle = 'rgba(216,168,80,.9)';
+    ctx.fillRect(0, playY, W, 1.5);
+  }
+
+  function drawKeyboardEmpty(topY, K) {
+    ctx.fillStyle = 'rgba(233,227,213,.06)';
+    ctx.fillRect(0, topY, W, K);
+    ctx.fillStyle = 'rgba(233,227,213,.14)';
+    ctx.fillRect(0, topY, W, 1);
+  }
+
+  function ensureKeyboardBase(K) {
+    var L = state.layout;
+    if (!L) return;
+    var kh = Math.max(1, Math.round(K));
+    if (!kbDirty && kbLayout === L && kbCacheDpr === dpr && kbCacheW === W && kbCacheH === kh) return;
+    kbLayout = L;
+    kbCacheDpr = dpr;
+    kbCacheW = W;
+    kbCacheH = kh;
+    kbCanvas.width = Math.max(1, Math.round(W * dpr));
+    kbCanvas.height = Math.max(1, Math.round(kh * dpr));
+    kbCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    kbCtx.fillStyle = '#0a0f11';
+    kbCtx.fillRect(0, 0, W, kh);
+
+    for (var m = L.lo; m <= L.hi; m++) {
+      var r = L.xs[m];
+      if (!r || !r.white) continue;
+      kbCtx.fillStyle = '#bdb7a8';
+      kbCtx.fillRect(r.x + 0.5, 0, Math.max(1, r.w - 1), kh);
+      kbCtx.strokeStyle = 'rgba(10,15,17,.55)';
+      kbCtx.lineWidth = 1;
+      kbCtx.beginPath();
+      kbCtx.moveTo(Math.round(r.x) + .5, 0);
+      kbCtx.lineTo(Math.round(r.x) + .5, kh);
+      kbCtx.stroke();
+    }
+
+    for (var b = L.lo; b <= L.hi; b++) {
+      var rb = L.xs[b];
+      if (!rb || rb.white) continue;
+      kbCtx.fillStyle = '#171f20';
+      roundRectPath(kbCtx, rb.x, 0, rb.w, kh * 0.62, 1.5);
+      kbCtx.fill();
+    }
+    kbDirty = false;
+  }
+
+  function drawKeyboardOverlay(topY, K) {
+    var L = state.layout;
+    if (!L) return;
+
+    var coach = state.coach;
+    var cur = coach ? coach.currentEvent() : null;
+    var expected = {};
+    if (cur) {
+      for (var i = 0; i < cur.midis.length; i++) {
+        expected[cur.midis[i]] = cur._remaining.has(cur.midis[i]) ? 'now' : 'hit';
+      }
+    }
+
+    var flashMap = {};
+    for (var f = 0; f < state.flashes.length; f++) {
+      var fl = state.flashes[f];
+      var age = (Date.now() - fl.t0) / 420;
+      flashMap[fl.midi] = { kind: fl.kind, alpha: 1 - age };
+    }
+
+    // 白键
+    for (var m = L.lo; m <= L.hi; m++) {
+      var r = L.xs[m];
+      if (!r || !r.white) continue;
+      var pressed = !!state.pressed[m] || !!state.autoPressed[m];
+      var isCur = expected[m];
+      var fl2 = flashMap[m];
+
+      var base = null;
+      if (fl2 && fl2.kind === 'bad') base = '#e0918a';
+      else if (fl2 && fl2.kind === 'good') base = '#8fd6b6';
+      else if (isCur === 'hit') base = '#8fd6b6';
+      else if (isCur === 'now') base = '#e2c07c';
+
+      if (base) {
+        ctx.fillStyle = base;
+        ctx.fillRect(r.x + 0.5, topY, Math.max(1, r.w - 1), K);
+        ctx.strokeStyle = 'rgba(10,15,17,.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(r.x) + .5, topY);
+        ctx.lineTo(Math.round(r.x) + .5, topY + K);
+        ctx.stroke();
+      }
+      if (pressed) {
+        ctx.fillStyle = 'rgba(0,0,0,.18)';
+        ctx.fillRect(r.x + 0.5, topY, Math.max(1, r.w - 1), K);
+      }
+    }
+
+    // 黑键
+    for (var b = L.lo; b <= L.hi; b++) {
+      var rb = L.xs[b];
+      if (!rb || rb.white) continue;
+      var pressB = !!state.pressed[b] || !!state.autoPressed[b];
+      var isCurB = expected[b];
+      var flB = flashMap[b];
+
+      var fill = null;
+      if (flB && flB.kind === 'bad') fill = '#8d4038';
+      else if (flB && flB.kind === 'good') fill = '#3f8f72';
+      else if (isCurB === 'hit') fill = '#3f8f72';
+      else if (isCurB === 'now') fill = '#8a6a2c';
+
+      if (fill) {
+        ctx.fillStyle = fill;
+        roundRect(rb.x, topY, rb.w, K * 0.62, 1.5);
+        ctx.fill();
+        if (isCurB || flB) {
+          ctx.strokeStyle = isCurB === 'hit' || (flB && flB.kind === 'good')
+            ? 'rgba(99,195,154,.9)'
+            : 'rgba(216,168,80,.9)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+      if (pressB) {
+        ctx.fillStyle = 'rgba(0,0,0,.22)';
+        roundRect(rb.x, topY, rb.w, K * 0.62, 1.5);
+        ctx.fill();
+      }
+    }
+
+    // C 音名
+    ctx.fillStyle = 'rgba(10,15,17,.4)';
+    ctx.font = '9px ' + UI_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    for (var cm = L.lo; cm <= L.hi; cm++) {
+      if (cm % 12 !== 0) continue;
+      var cr = L.xs[cm];
+      if (!cr || cr.w <= 16) continue;
+      ctx.fillText(core.midiToName(cm), cr.x + cr.w / 2, topY + K - 4);
+    }
+
+    if (state.inputMode !== 'midi') {
+      var gb = groupBase();
+      var gx0 = null, gx1 = null;
+      for (var gm = gb; gm < gb + 12; gm++) {
+        var gr = keyRect(gm);
+        if (!gr) continue;
+        if (gx0 == null) gx0 = gr.x;
+        gx1 = gr.x + gr.w;
+      }
+      if (gx0 != null) {
+        ctx.fillStyle = 'rgba(216,168,80,.95)';
+        ctx.fillRect(gx0 + 1, topY + K - 7, Math.max(2, gx1 - gx0 - 2), 3);
+      } else {
+        // 当前组整个在音域之外时，贴着对应边缘给一个指向标记
+        var atLeft = gb + 11 < L.lo;
+        ctx.fillStyle = 'rgba(216,168,80,.8)';
+        ctx.fillRect(atLeft ? 0 : W - 12, topY + K - 7, 12, 3);
+      }
+    }
+
+    ctx.fillStyle = 'rgba(233,227,213,.14)';
+    ctx.fillRect(0, topY, W, 1);
+  }
+
+  /* ---------------------------------------------------------------- 加载 */
+  function stripExt(name) { return name.replace(/\.[^.]+$/, ''); }
+
+  function setStatus(text, kind) {
+    $('deviceName').textContent = text;
+    var led = $('led');
+    led.className = 'led' + (kind ? ' ' + kind : '');
+  }
+
+  function toast(msg, ms) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove('show'); }, ms || 1800);
+  }
+
+  async function readXmlText(file) {
+    var buf = await file.arrayBuffer();
+    var bytes = new Uint8Array(buf);
+    var enc = 'utf-8';
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) enc = 'utf-16le';
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) enc = 'utf-16be';
+    else {
+      var head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(300, bytes.length)));
+      var mm = /encoding\s*=\s*["']([^"']+)["']/i.exec(head);
+      if (mm) {
+        var e = mm[1].toLowerCase();
+        if (/utf-?16/.test(e)) enc = 'utf-16le';
+        else if (/gb2312|gbk|gb18030/.test(e)) enc = 'gbk';
+      }
+    }
+    try { return new TextDecoder(enc).decode(bytes); }
+    catch (err) { return new TextDecoder('utf-8').decode(bytes); }
+  }
+
+  async function unzipEntryMap(buf) {
+    var dv = new DataView(buf);
+    var u8 = new Uint8Array(buf);
+    var eocd = -1;
+    var stop = Math.max(0, u8.length - 66000);
+    for (var i = u8.length - 22; i >= stop; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('这个 .mxl 不是标准的 ZIP 压缩包。');
+
+    var count = dv.getUint16(eocd + 10, true);
+    var ptr = dv.getUint32(eocd + 16, true);
+    var entries = {};
+    var decoder = new TextDecoder('utf-8');
+
+    for (var k = 0; k < count; k++) {
+      if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
+      var method = dv.getUint16(ptr + 10, true);
+      var compSize = dv.getUint32(ptr + 20, true);
+      var nameLen = dv.getUint16(ptr + 28, true);
+      var extraLen = dv.getUint16(ptr + 30, true);
+      var commentLen = dv.getUint16(ptr + 32, true);
+      var localOff = dv.getUint32(ptr + 42, true);
+      var name = decoder.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen));
+      entries[name] = { method: method, compSize: compSize, localOff: localOff };
+      ptr += 46 + nameLen + extraLen + commentLen;
+    }
+
+    async function read(name) {
+      var e = entries[name];
+      if (!e) return null;
+      var lh = e.localOff;
+      if (dv.getUint32(lh, true) !== 0x04034b50) throw new Error('ZIP 内部结构异常。');
+      var nLen = dv.getUint16(lh + 26, true);
+      var eLen = dv.getUint16(lh + 28, true);
+      var start = lh + 30 + nLen + eLen;
+      var data = u8.subarray(start, start + e.compSize);
+      if (e.method === 0) return decoder.decode(data);
+      if (e.method === 8) {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('这个浏览器不支持解压 .mxl，请改用未压缩的 .xml 文件。');
+        }
+        var ds = new DecompressionStream('deflate-raw');
+        var stream = new Blob([data]).stream().pipeThrough(ds);
+        var out = await new Response(stream).arrayBuffer();
+        return decoder.decode(new Uint8Array(out));
+      }
+      throw new Error('不支持的压缩方式（' + e.method + '），请导出为未压缩的 .xml。');
+    }
+
+    return { entries: entries, read: read };
+  }
+
+  async function scoreFromFile(file) {
+    var lower = file.name.toLowerCase();
+    var title = stripExt(file.name);
+
+    if (/\.(mid|midi)$/.test(lower)) {
+      var ab = await file.arrayBuffer();
+      return core.parseMidi(ab, { fallbackTitle: title });
+    }
+
+    if (/\.mxl$/.test(lower)) {
+      var zip = await unzipEntryMap(await file.arrayBuffer());
+      var xmlPath = null;
+      var container = await zip.read('META-INF/container.xml');
+      if (container) {
+        var cm = /full-path\s*=\s*"([^"]+)"/.exec(container);
+        if (cm) xmlPath = cm[1];
+      }
+      if (!xmlPath) {
+        var names = Object.keys(zip.entries);
+        for (var i = 0; i < names.length; i++) {
+          if (/\.xml$/i.test(names[i]) && !/^META-INF/i.test(names[i])) { xmlPath = names[i]; break; }
+        }
+      }
+      if (!xmlPath) throw new Error('压缩包里没找到乐谱文件。');
+      var text = await zip.read(xmlPath);
+      if (!text) throw new Error('读取压缩包内的乐谱失败。');
+      return core.parseMusicXML(text, { fallbackTitle: title });
+    }
+
+    var xmlText = await readXmlText(file);
+    if (!/<\s*score-(partwise|timewise)/i.test(xmlText.slice(0, 4000))) {
+      throw new Error('这个文件看起来不是 MusicXML。请确认导出格式，或改用 MIDI 文件。');
+    }
+    return core.parseMusicXML(xmlText, { fallbackTitle: title });
+  }
+
+  function loadScore(score) {
+    state.rawScore = score;
+    state.hand = 'all';
+    $('handBtn').textContent = '左右手：全部';
+
+    state.score = score;
+    state.rangeFrom = score.measureMin;
+    state.rangeTo = score.measureMax;
+
+    $('pieceTitle').textContent = score.title || '未命名乐谱';
+    $('pieceMeta').textContent = score.source === 'midi' ? 'MIDI' : 'MusicXML';
+    $('fromMeasure').value = state.rangeFrom;
+    $('toMeasure').value = state.rangeTo;
+    $('fromMeasure').min = score.measureMin;
+    $('toMeasure').min = score.measureMin;
+    $('fromMeasure').max = score.measureMax;
+    $('toMeasure').max = score.measureMax;
+
+    $('stageEmpty').classList.add('hidden');
+    $('restartBtn').disabled = false;
+    $('skipBtn').disabled = false;
+    $('handBtn').disabled = score.staves.length < 2;
+
+    rebuild(true);
+  }
+
+  function rebuild(resetPosition) {
+    var s = state.score;
+    if (!s) return;
+    buildLayout();
+    buildMeasureLines();
+
+    state.coach = new core.Coach(s, { strict: state.strict });
+    state.coach.loop = state.loop;
+
+    var fromIdx = firstEventIndexInMeasure(state.rangeFrom);
+    var toIdx = lastEventIndexInMeasure(state.rangeTo);
+    state.coach.setRange(fromIdx, toIdx);
+
+    state.finishedHandled = false;
+    state.flashes = [];
+
+    if (resetPosition) {
+      var first = state.coach.active[0];
+      state.viewBeat = first ? first.beats : 0;
+      state.targetBeat = state.viewBeat;
+    }
+    updateStats();
+    if (typeof Playback !== 'undefined') Playback.load();
+  }
+
+  function firstEventIndexInMeasure(m) {
+    var ev = state.score.events;
+    for (var i = 0; i < ev.length; i++) if (ev[i].measure >= m) return i;
+    return 0;
+  }
+
+  function lastEventIndexInMeasure(m) {
+    var ev = state.score.events;
+    var last = ev.length - 1;
+    for (var i = ev.length - 1; i >= 0; i--) {
+      if (ev[i].measure != null && ev[i].measure <= m) return i;
+    }
+    return last;
+  }
+
+  /* ---------------------------------------------------------------- 统计 */
+  function updateStats() {
+    var c = state.coach;
+    if (!c) return;
+    var st = c.stats;
+    var acc = st.total ? Math.round((st.correct / st.total) * 100) : 0;
+
+    $('accNum').textContent = st.total ? String(acc) : '—';
+    $('accCap').textContent = '准确率';
+    $('mCorrect').textContent = String(st.correct);
+    $('mWrong').textContent = String(st.wrong);
+    $('mMissed').textContent = String(st.missed);
+    $('mProgress').textContent = c.p + ' / ' + c.active.length;
+
+    var pct = c.active.length ? (c.p / c.active.length) * 100 : 0;
+    $('progress').style.width = pct.toFixed(2) + '%';
+
+    var cur = c.currentEvent();
+    if (cur) {
+      $('hudMeasure').textContent = '第 ' + cur.measure + ' 小节';
+      var hintText = cur.midis.map(core.midiToName).join('  ');
+      if (state.inputMode === 'keys' && cur.midis.length) {
+        var gb = groupBase();
+        var outLo = Math.min.apply(null, cur.midis) < gb;
+        var outHi = Math.max.apply(null, cur.midis) > gb + 11;
+        if (outLo || outHi) {
+          var need = outLo
+            ? Math.max(0, Math.floor(Math.min.apply(null, cur.midis) / 12) - 1)
+            : Math.max(0, Math.floor(Math.max.apply(null, cur.midis) / 12) - 1);
+          hintText += '\u3000·\u3000按 ' + need + ' 换组';
+        }
+      }
+      $('hudHint').textContent = hintText;
+    } else {
+      $('hudMeasure').textContent = '已到结尾';
+      $('hudHint').textContent = '';
+    }
+  }
+
+  /* ------------------------------------------------------------ 钢琴音源 */
+  /* 优先播放真实钢琴采样（piano-samples.js），解码不出来就退回实时合成。
+     采样按小三度铺满 88 键，播放时用 playbackRate 微调音高，最大偏移 1.5 个半音。 */
+
+  var Sound = (function () {
+    var ac = null;
+    var master = null, tone = null, dry = null, wet = null, conv = null, comp = null;
+    var buffers = {};
+    var sampleMidis = [];
+    var decoding = false;
+    var voices = {};
+    var order = [];
+    var MAX_VOICES = 48;
+    var enabled = true;
+    var vol = 0.6;
+    var synthWave = {};
+    var noiseBuf = null;
+    var pedalDown = false;
+    var sustained = Object.create(null);
+    var autoVoices = [];
+
+    function source() {
+      return (typeof window !== 'undefined' && window.PIANO_SAMPLES) || null;
+    }
+
+    function toMidi(name) {
+      var m = /^([A-G])([s#]?)(-?\d+)$/.exec(name);
+      if (!m) return null;
+      var base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]];
+      if (base == null) return null;
+      return (parseInt(m[3], 10) + 1) * 12 + base + (m[2] ? 1 : 0);
+    }
+
+    function b64ToBuffer(str) {
+      var bin = atob(str);
+      var len = bin.length;
+      var u8 = new Uint8Array(len);
+      for (var i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
+      return u8.buffer;
+    }
+
+    function notifySource() {
+      var el = document.getElementById('soundSrc');
+      if (!el) return;
+      if (sampleMidis.length) el.textContent = '钢琴采样 · Salamander Grand Piano';
+      else if (source() && decoding) el.textContent = '正在载入钢琴采样…';
+      else el.textContent = '合成音色（未找到采样文件）';
+    }
+
+    function ctx() {
+      if (ac) return ac;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { ac = new AC(); } catch (err) { return null; }
+
+      master = ac.createGain();
+      master.gain.value = vol;
+
+      var tail = master;
+      if (ac.createBiquadFilter) {
+        // 只加一点点空气感。原来的两级 +3dB 高频提亮会把 MP3 的毛刺一起放大，
+        // 听感上就是"电子琴"的塑料味。
+        tone = ac.createBiquadFilter();
+        tone.type = 'highshelf';
+        tone.frequency.value = 9000;
+        tone.gain.value = 1.2;
+        master.connect(tone);
+        tail = tone;
+      }
+
+      var sink = ac.destination;
+      if (ac.createDynamicsCompressor) {
+        // 只做防削顶的限幅，不压动态。钢琴的力度层次必须留住。
+        comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -2;
+        comp.knee.value = 0;
+        comp.ratio.value = 20;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.12;
+        comp.connect(ac.destination);
+        sink = comp;
+      }
+
+      dry = ac.createGain();
+      dry.gain.value = 1;
+      tail.connect(dry);
+      dry.connect(sink);
+
+      if (ac.createConvolver) {
+        conv = ac.createConvolver();
+        conv.buffer = makeIR();
+        wet = ac.createGain();
+        wet.gain.value = 0.13;
+        var wetHP = ac.createBiquadFilter();
+        wetHP.type = 'highpass';
+        wetHP.frequency.value = 220;
+        tail.connect(conv);
+        conv.connect(wetHP);
+        wetHP.connect(wet);
+        wet.connect(sink);
+      }
+      return ac;
+    }
+
+    function makeIR() {
+      var rate = ac.sampleRate;
+      var len = Math.floor(rate * 2.8);
+      var pre = Math.floor(rate * 0.018);
+      var buf = ac.createBuffer(2, len, rate);
+      var taps = [0.008, 0.013, 0.019, 0.027, 0.037, 0.049, 0.064, 0.081];
+      var peak = 0;
+
+      for (var ch = 0; ch < 2; ch++) {
+        var d = buf.getChannelData(ch);
+        var lp1 = 0, lp2 = 0;
+        for (var i = pre; i < len; i++) {
+          var t = (i - pre) / (len - pre);
+          // 真实房间里高频先衰减，尾音越往后越暗
+          var a = 0.84 - 0.70 * Math.pow(t, 0.7);
+          var n = Math.random() * 2 - 1;
+          lp1 += a * (n - lp1);
+          lp2 += a * (lp1 - lp2);   // 两级低通，扩散更细，不会是一团噪声
+          d[i] = (lp1 * 0.72 + lp2 * 0.28) * Math.pow(1 - t, 2.4);
+        }
+        // 早期反射，给空间一个轮廓而不是一团雾；左右声道错开，立体声才站得住
+        for (var k = 0; k < taps.length; k++) {
+          var idx = pre + Math.floor(rate * (taps[k] + ch * 0.0017));
+          if (idx < len) {
+            var amp = (0.30 - k * 0.03) * (k % 2 ? -1 : 1);
+            d[idx] += amp;
+            if (idx + 1 < len) d[idx + 1] += amp * 0.5;
+          }
+        }
+      }
+      for (var c2 = 0; c2 < 2; c2++) {
+        var dc = buf.getChannelData(c2);
+        for (var j = 0; j < len; j++) peak = Math.max(peak, Math.abs(dc[j]));
+      }
+      if (peak > 0) {
+        var g = 0.55 / peak;
+        for (var c3 = 0; c3 < 2; c3++) {
+          var ds = buf.getChannelData(c3);
+          for (var j2 = 0; j2 < len; j2++) ds[j2] *= g;
+        }
+      }
+      return buf;
+    }
+
+    function decodeSamples() {
+      if (decoding || !ac || typeof ac.decodeAudioData !== 'function') return;
+      var src = source();
+      if (!src) { notifySource(); return; }
+      decoding = true;
+
+      var names = Object.keys(src);
+      for (var i = 0; i < names.length; i++) {
+        var midi = toMidi(names[i]);
+        if (midi == null) continue;
+        var data;
+        try { data = b64ToBuffer(src[names[i]]); } catch (err) { continue; }
+        loadOne(midi, data);
+      }
+      notifySource();
+    }
+
+    function loadOne(midi, data) {
+      var settled = false;
+      function done(buf) {
+        if (settled || !buf) return;
+        settled = true;
+        buffers[midi] = buf;
+        if (sampleMidis.indexOf(midi) === -1) {
+          sampleMidis.push(midi);
+          sampleMidis.sort(function (a, b) { return a - b; });
+          notifySource();
+        }
+      }
+      try {
+        var maybe = ac.decodeAudioData(data, done, function () { });
+        if (maybe && typeof maybe.then === 'function') maybe.then(done, function () { });
+      } catch (err) { }
+    }
+
+    function stopVoice(midi, rel) {
+      var v = voices[midi];
+      if (!v) return;
+      delete voices[midi];
+      for (var i = order.length - 1; i >= 0; i--) {
+        if (order[i] === midi) order.splice(i, 1);
+      }
+      var t = ac.currentTime;
+      var r = rel || 0.1;
+      try {
+        v.out.gain.cancelScheduledValues(t);
+        v.out.gain.setValueAtTime(Math.max(0.0001, v.out.gain.value), t);
+        v.out.gain.setTargetAtTime(0.0001, t, r);
+        // 制音器先吃掉高频再收干尾音。真实钢琴松键不是简单淡出。
+        if (v.lp) {
+          var f0 = 440 * Math.pow(2, (midi - 69) / 12);
+          var cutoff = Math.max(1200, Math.min(16000, f0 * 3));
+          var from = Math.max(cutoff, Math.min(20000, v.lp.frequency.value));
+          v.lp.frequency.cancelScheduledValues(t);
+          v.lp.frequency.setValueAtTime(from, t);
+          v.lp.frequency.setTargetAtTime(cutoff, t, r * 1.1);
+        }
+      } catch (err) { }
+      for (var p = 0; p < v.parts.length; p++) {
+        try { v.parts[p].stop(t + r * 8); } catch (err) { }
+      }
+      (function (voice) {
+        setTimeout(function () {
+          try { voice.out.disconnect(); } catch (err) { }
+          if (voice.lp) { try { voice.lp.disconnect(); } catch (err) { } }
+          for (var j = 0; j < voice.parts.length; j++) {
+            try { voice.parts[j].disconnect(); } catch (err) { }
+          }
+        }, Math.max(900, r * 10000 + 500));
+      })(v);
+    }
+
+    function trimVoices(keep) {
+      while (order.length > MAX_VOICES) {
+        var oldest = order[0];
+        if (oldest === keep) break;
+        stopVoice(oldest, 0.06);
+        if (voices[oldest]) break;
+      }
+    }
+
+    function register(midi, gainNode, parts, ring, lp) {
+      voices[midi] = { out: gainNode, parts: parts, ring: ring, lp: lp || null };
+      order.push(midi);
+      trimVoices(midi);
+      var self = voices[midi];
+      setTimeout(function () {
+        if (voices[midi] !== self) return;
+        delete voices[midi];
+        for (var i = order.length - 1; i >= 0; i--) {
+          if (order[i] === midi) order.splice(i, 1);
+        }
+        try { self.out.disconnect(); } catch (err) { }
+        if (self.lp) { try { self.lp.disconnect(); } catch (err) { } }
+        for (var j = 0; j < self.parts.length; j++) {
+          try { self.parts[j].disconnect(); } catch (err) { }
+        }
+      }, Math.max(800, (ring + 0.5) * 1000));
+    }
+
+    /* ---- 采样播放 ---- */
+    function nearestSample(midi) {
+      var s = -1, best = 1e9;
+      for (var i = 0; i < sampleMidis.length; i++) {
+        var d = Math.abs(sampleMidis[i] - midi);
+        if (d < best) { best = d; s = sampleMidis[i]; }
+      }
+      if (s < 0 || !buffers[s]) return null;
+      return { midi: s, buffer: buffers[s] };
+    }
+
+    function playSample(midi, velocity) {
+      var hit = nearestSample(midi);
+      if (!hit) return false;
+      var s = hit.midi;
+      var buf = hit.buffer;
+
+      var t = ac.currentTime;
+      var v = Math.max(0.05, Math.min(1, (velocity || 90) / 127));
+      var rate = Math.pow(2, (midi - s) / 12);
+
+      var src = ac.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+
+      // 力度小 → 滤掉高频，模拟轻触键
+      var lp = ac.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = v >= 0.55 ? 20000 : Math.min(20000, 6000 + 14000 * Math.pow(v / 0.55, 1.6));
+      lp.Q.value = 0.3;
+
+      var g = ac.createGain();
+      var peak = Math.pow(v, 1.7) * 0.62;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + 0.0005);
+
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(master);
+      src.start(t);
+
+      register(midi, g, [src], buf.duration / rate, lp);
+      return true;
+    }
+
+    /* ---- 合成兜底 ---- */
+    function makeWave(kind) {
+      var n = 22;
+      var real = new Float32Array(n);
+      var imag = new Float32Array(n);
+      for (var i = 1; i < n; i++) {
+        imag[i] = kind === 'body'
+          ? (i <= 12 ? Math.pow(i, -1.35) : 0)
+          : (i >= 4 ? Math.pow(i, -0.55) : 0);
+      }
+      return ac.createPeriodicWave(real, imag);
+    }
+
+    function playSynth(midi, velocity) {
+      var t = ac.currentTime;
+      var f = 440 * Math.pow(2, (midi - 69) / 12);
+      var v = Math.max(0.08, Math.min(1, (velocity || 90) / 127));
+      var amp = Math.pow(v, 1.5) * 0.30;
+      var ring = 3.4 - 2.2 * Math.pow(Math.min(1, Math.max(0, (midi - 21) / 72)), 0.8);
+      if (ring < 0.85) ring = 0.85;
+
+      var out = ac.createGain();
+      out.gain.value = 1;
+      out.connect(master);
+      var parts = [];
+
+      function layer(kind, detuneCents, peak, decay, attack) {
+        var osc = ac.createOscillator();
+        if (!synthWave[kind]) synthWave[kind] = makeWave(kind);
+        osc.setPeriodicWave(synthWave[kind]);
+        osc.frequency.value = f;
+        osc.detune.value = detuneCents;
+        var gg = ac.createGain();
+        gg.gain.setValueAtTime(0.0001, t);
+        gg.gain.exponentialRampToValueAtTime(Math.max(0.0003, peak), t + attack);
+        gg.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+        osc.connect(gg);
+        gg.connect(out);
+        osc.start(t);
+        osc.stop(t + decay + 0.06);
+        parts.push(osc);
+      }
+
+      layer('body', -3, amp * 0.62, ring, 0.006);
+      layer('body', 3, amp * 0.56, ring * 0.94, 0.007);
+      layer('bright', 0, amp * (0.30 + 0.55 * v), Math.min(0.32, ring), 0.004);
+
+      if (!noiseBuf) {
+        var len = Math.floor(ac.sampleRate * 0.1);
+        noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+        var nd = noiseBuf.getChannelData(0);
+        for (var i = 0; i < len; i++) nd[i] = Math.random() * 2 - 1;
+      }
+      var src = ac.createBufferSource();
+      src.buffer = noiseBuf;
+      var bp = ac.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = Math.min(7000, f * 4 + 900);
+      bp.Q.value = 0.8;
+      var ng = ac.createGain();
+      ng.gain.setValueAtTime(Math.max(0.0001, amp * 0.55 * v), t);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      src.start(t);
+      src.stop(t + 0.09);
+      parts.push(src);
+
+      register(midi, out, parts, ring, null);
+    }
+
+    function play(midi, velocity) {
+      if (!enabled || vol <= 0) return;
+      var c = ctx();
+      if (!c) return;
+      if (c.state === 'suspended' && c.resume) c.resume();
+      decodeSamples();
+      delete sustained[midi];
+      stopVoice(midi, 0.02);
+      if (!playSample(midi, velocity)) playSynth(midi, velocity);
+    }
+
+    /* ---- 自动弹奏：按绝对时间排一个音，不占用交互声部表 ---- */
+    function playAt(midi, velocity, when, durSec) {
+      if (!enabled || vol <= 0) return;
+      var c = ctx();
+      if (!c) return;
+      if (c.state === 'suspended' && c.resume) c.resume();
+      decodeSamples();
+      var hit = nearestSample(midi);
+      if (!hit) return;
+
+      var t = Math.max(c.currentTime, when || c.currentTime);
+      var v = Math.max(0.05, Math.min(1, (velocity || 90) / 127));
+      var rate = Math.pow(2, (midi - hit.midi) / 12);
+      var buf = hit.buffer;
+
+      var src = c.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+
+      var lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = v >= 0.55 ? 20000 : Math.min(20000, 6000 + 14000 * Math.pow(v / 0.55, 1.6));
+      lp.Q.value = 0.3;
+
+      var g = c.createGain();
+      var peak = Math.pow(v, 1.7) * 0.62;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + 0.0005);
+
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(master);
+      src.start(t);
+
+      var ring = buf.duration / rate;
+      var dur = Math.max(0.04, durSec || 0.5);
+      var rel = Math.min(0.22, Math.max(0.06, damperTime(midi) * 0.8));
+      var end = t + Math.min(dur, ring);
+      try {
+        g.gain.cancelScheduledValues(end);
+        g.gain.setValueAtTime(Math.max(0.0001, peak), end);
+        g.gain.setTargetAtTime(0.0001, end, rel);
+        var f0 = 440 * Math.pow(2, (midi - 69) / 12);
+        var cutoff = Math.max(1200, Math.min(16000, f0 * 3));
+        var from = Math.max(cutoff, Math.min(20000, lp.frequency.value));
+        lp.frequency.cancelScheduledValues(end);
+        lp.frequency.setValueAtTime(from, end);
+        lp.frequency.setTargetAtTime(cutoff, end, rel * 1.1);
+      } catch (err) { }
+      try { src.stop(end + rel * 8); } catch (err) { }
+
+      var voice = { out: g, lp: lp, parts: [src], peak: peak, endWall: end + rel * 8 };
+      autoVoices.push(voice);
+      setTimeout(function () {
+        var idx = autoVoices.indexOf(voice);
+        if (idx !== -1) autoVoices.splice(idx, 1);
+        try { g.disconnect(); } catch (err) { }
+        try { lp.disconnect(); } catch (err) { }
+        try { src.disconnect(); } catch (err) { }
+      }, Math.max(600, (voice.endWall - c.currentTime) * 1000 + 500));
+    }
+
+    function cancelAuto(fade) {
+      if (!ac || !autoVoices.length) { autoVoices = []; return; }
+      var t = ac.currentTime;
+      var r = fade || 0.06;
+      var list = autoVoices;
+      autoVoices = [];
+      for (var i = 0; i < list.length; i++) {
+        (function (voice) {
+          try {
+            if (voice.out.gain.cancelAndHoldAtTime) {
+              voice.out.gain.cancelAndHoldAtTime(t);
+            } else {
+              voice.out.gain.cancelScheduledValues(t);
+              voice.out.gain.setValueAtTime(Math.max(0.0001, voice.out.gain.value), t);
+            }
+            voice.out.gain.setTargetAtTime(0.0001, t, r);
+            for (var p = 0; p < voice.parts.length; p++) {
+              try { voice.parts[p].stop(t + r * 6); } catch (err) { }
+            }
+          } catch (err) { }
+          setTimeout(function () {
+            try { voice.out.disconnect(); } catch (err) { }
+            try { voice.lp.disconnect(); } catch (err) { }
+            for (var j = 0; j < voice.parts.length; j++) {
+              try { voice.parts[j].disconnect(); } catch (err) { }
+            }
+          }, 600 + r * 6000);
+        })(list[i]);
+      }
+    }
+
+    function damperTime(midi) {
+      var t = Math.max(0, Math.min(1, (midi - 21) / 87));
+      return 0.09 + 0.17 * (1 - t);   // 高音制音快，低音弦长、收得慢
+    }
+
+    function noteOff(midi) {
+      if (!enabled) return;
+      if (pedalDown) {
+        sustained[midi] = true;
+        return;
+      }
+      stopVoice(midi, damperTime(midi));
+    }
+
+    function setPedal(down) {
+      down = !!down;
+      if (down === pedalDown) return;
+      pedalDown = down;
+      if (down) return;
+      var keys = Object.keys(sustained);
+      sustained = Object.create(null);
+      for (var i = 0; i < keys.length; i++) {
+        var m = Number(keys[i]);
+        stopVoice(m, damperTime(m));
+      }
+    }
+
+    function allOff() {
+      var keys = Object.keys(voices);
+      for (var i = 0; i < keys.length; i++) stopVoice(Number(keys[i]), 0.05);
+      order = [];
+      sustained = Object.create(null);
+      pedalDown = false;
+    }
+
+    return {
+      warmup: function () {
+        var c = ctx();
+        if (!c) {
+          var el = document.getElementById('soundSrc');
+          if (el) el.textContent = '这个浏览器不能播放音频';
+          return;
+        }
+        decodeSamples();
+      },
+      play: play,
+      playAt: playAt,
+      cancelAuto: cancelAuto,
+      stop: function (midi) { if (ac) stopVoice(midi, 0.09); },
+      noteOff: noteOff,
+      setPedal: setPedal,
+      isPedalDown: function () { return pedalDown; },
+      now: function () { return ac ? ac.currentTime : 0; },
+      context: function () { return ctx(); },
+      allOff: allOff,
+      setEnabled: function (on) {
+        enabled = !!on;
+        if (!enabled) { allOff(); cancelAuto(0.05); }
+      },
+      setVolume: function (v) {
+        vol = Math.max(0, Math.min(1, v));
+        if (master) master.gain.value = vol;
+      },
+      sampleCount: function () { return sampleMidis.length; }
+    };
+  })();
+
+  /* ------------------------------------------------------------ 自动弹奏 */
+
+  function beatAtSec(sec, tempos) {
+    if (!tempos || !tempos.length) return sec * 2;
+    var acc = 0;
+    for (var i = 0; i < tempos.length; i++) {
+      var a = tempos[i];
+      var next = i + 1 < tempos.length ? tempos[i + 1] : null;
+      if (!next) return a.beats + (sec - acc) * a.bpm / 60;
+      var dur = (next.beats - a.beats) * 60 / a.bpm;
+      if (sec < acc + dur) return a.beats + (sec - acc) * a.bpm / 60;
+      acc += dur;
+    }
+    return tempos[tempos.length - 1].beats;
+  }
+
+  var Playback = (function () {
+    var loaded = false;
+    var active = false;       // 播放或暂停中
+    var playing = false;
+    var finished = false;
+    var speed = 1;
+    var notes = [];           // {midi, beat, dur, startSec, endSec}
+    var startBeat = 0, endBeat = 0;
+    var startSec = 0, endSec = 0;
+    var baseSec = 0;          // baseAudio 时刻对应的谱面秒数
+    var baseAudio = 0;        // AudioContext 时间
+    var nextIndex = 0;
+    var scheduledUntil = 0;
+    var timer = null;
+    var lastUI = 0;
+
+    function fmtTime(sec) {
+      sec = Math.max(0, Math.round(sec));
+      var m = Math.floor(sec / 60);
+      var r = sec % 60;
+      return m + ':' + (r < 10 ? '0' : '') + r;
+    }
+
+    function buildNotes() {
+      notes = [];
+      var coach = state.coach;
+      if (!coach || !coach.active.length || !state.score) return false;
+      var tempos = state.score.tempos;
+      var evs = coach.active;
+      for (var i = 0; i < evs.length; i++) {
+        var ev = evs[i];
+        var durMap = {};
+        for (var j = 0; j < ev.notes.length; j++) {
+          var n = ev.notes[j];
+          if (!(n.midi > 0)) continue;
+          durMap[n.midi] = Math.max(durMap[n.midi] || 0, n.durBeats || 0);
+        }
+        for (var k = 0; k < ev.midis.length; k++) {
+          var m = ev.midis[k];
+          var d = Math.max(0.05, durMap[m] || ev.durBeats || 0.25);
+          notes.push({
+            midi: m,
+            beat: ev.beats,
+            dur: d,
+            startSec: core.secAtBeats(ev.beats, tempos),
+            endSec: core.secAtBeats(ev.beats + d, tempos)
+          });
+        }
+      }
+      notes.sort(function (a, b) { return a.startSec - b.startSec || a.midi - b.midi; });
+      if (!notes.length) return false;
+      startBeat = notes[0].beat;
+      startSec = notes[0].startSec;
+      endBeat = startBeat;
+      endSec = startSec;
+      for (var q = 0; q < notes.length; q++) {
+        if (notes[q].beat + notes[q].dur > endBeat) endBeat = notes[q].beat + notes[q].dur;
+        if (notes[q].endSec > endSec) endSec = notes[q].endSec;
+      }
+      if (!(endSec > startSec)) endSec = startSec + 0.5;
+      return true;
+    }
+
+    function currentSec() {
+      if (!playing) return baseSec;
+      var s = baseSec + Math.max(0, Sound.now() - baseAudio) * speed;
+      if (s < startSec) s = startSec;
+      if (s > endSec) s = endSec;
+      return s;
+    }
+
+    function currentBeat() {
+      return beatAtSec(currentSec(), state.score ? state.score.tempos : null);
+    }
+
+    function autoVelocity() {
+      return Math.round(88 + Math.random() * 5);   // 88–92，平均力度
+    }
+
+    function markAuto(ev) {
+      ev._remaining.clear();
+      ev._status = 'hit';
+      ev._hits = ev.midis.length;
+      ev._hitTime = performance.now();
+      ev._missedList = null;
+      for (var i = 0; i < ev.midis.length; i++) {
+        state.flashes.push({ midi: ev.midis[i], kind: 'good', t0: Date.now() });
+      }
+    }
+
+    function syncCoach(sec) {
+      var coach = state.coach;
+      if (!coach || !state.score) return;
+      var beat = beatAtSec(sec, state.score.tempos);
+      var evs = coach.active;
+      var p = 0;
+      while (p < evs.length && evs[p].beats < beat - 1e-6) p++;
+      for (var i = 0; i < evs.length; i++) {
+        var ev = evs[i];
+        if (i < p) {
+          ev._remaining.clear();
+          ev._status = 'hit';
+          ev._hits = ev.midis.length;
+          ev._missedList = null;
+        } else {
+          ev._status = 'pending';
+          ev._remaining = new Set(ev.midis);
+          ev._hits = 0;
+          ev._hitTime = null;
+          ev._missedList = null;
+        }
+      }
+      coach.p = p;
+      coach.finished = p >= evs.length;
+      state.viewBeat = beat;
+      state.targetBeat = beat;
+    }
+
+    function advanceVisual(beat) {
+      var coach = state.coach;
+      if (!coach) return;
+      var evs = coach.active;
+      while (coach.p < evs.length && evs[coach.p].beats <= beat + 0.001) {
+        markAuto(evs[coach.p]);
+        coach.p++;
+      }
+      if (coach.p >= evs.length) coach.finished = true;
+    }
+
+    function autoPressedAt(beat) {
+      var map = {};
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        if (n.beat <= beat + 0.001 && beat < n.beat + n.dur - 0.001) map[n.midi] = true;
+      }
+      return map;
+    }
+
+    function updateUI() {
+      var total = Math.max(0, endSec - startSec);
+      var cur = active
+        ? Math.max(0, currentSec() - startSec)
+        : (finished ? total : Math.max(0, baseSec - startSec));
+      var frac = total > 0 ? Math.min(1, cur / total) : 0;
+      $('playFill').style.width = (frac * 100).toFixed(2) + '%';
+      $('playTime').textContent = fmtTime(cur) + ' / ' + fmtTime(total);
+      $('playBtn').disabled = !loaded;
+      $('playStopBtn').disabled = !active && !finished;
+      $('playBtn').textContent = playing ? '暂停' : active ? '继续' : finished ? '重新播放' : '播放';
+      var handNote = '';
+      if (loaded && state.hand && state.hand !== 'all') {
+        handNote = ' 当前只播放' + (state.hand === 'right' ? '右手' : '左手') + '；点这里改为双手。';
+      }
+      $('playHint').textContent = (!loaded
+        ? '导入谱子后，可以在这里自动演奏一遍。'
+        : playing
+          ? '自动弹奏中，音符会跟着谱子下落。'
+          : active
+            ? '已暂停，按「继续」接着弹。'
+            : finished
+              ? '播放结束，按「重新播放」再来一遍。'
+              : '按「播放」跟着谱子自动演奏。') + handNote;
+      $('playHint').classList.toggle('hand-link', !!handNote);
+    }
+
+    function updateHud() {
+      var coach = state.coach;
+      if (!coach) return;
+      var cur = coach.currentEvent();
+      var measure = cur && cur.measure != null ? cur.measure
+        : (coach.active.length && coach.active[coach.active.length - 1].measure) || 1;
+      $('hudMeasure').textContent = '第 ' + measure + ' 小节 · 自动弹奏';
+      $('hudHint').textContent = playing ? '播放中' : '已暂停';
+      var total = Math.max(1, coach.active.length);
+      var done = Math.min(coach.p, total);
+      $('accNum').textContent = '—';
+      $('accCap').textContent = playing ? '自动弹奏中' : '已暂停';
+      $('mCorrect').textContent = '—';
+      $('mWrong').textContent = '—';
+      $('mMissed').textContent = '—';
+      $('mProgress').textContent = done + ' / ' + total;
+      $('progress').style.width = (done / total * 100).toFixed(2) + '%';
+    }
+
+    function schedule() {
+      if (!playing || !state.score) return;
+      var now = currentSec();
+      if (now >= endSec - 1e-4) {
+        if ($('playLoop').checked) loop(); else finish();
+        return;
+      }
+      var horizon = Math.min(endSec, now + Math.max(0.08, 0.28 * speed));
+      while (nextIndex < notes.length && notes[nextIndex].startSec <= horizon) {
+        var n = notes[nextIndex++];
+        if (n.startSec < scheduledUntil - 0.02) continue;
+        if (n.startSec < now - 0.05) continue;
+        var when = baseAudio + (n.startSec - baseSec) / speed;
+        var dur = (n.endSec - n.startSec) / speed;
+        Sound.playAt(n.midi, autoVelocity(), when, dur);
+      }
+      scheduledUntil = horizon;
+    }
+
+    function resetSchedule(sec) {
+      scheduledUntil = sec - 0.001;
+      nextIndex = 0;
+      while (nextIndex < notes.length && notes[nextIndex].startSec < sec - 0.02) nextIndex++;
+    }
+
+    function startClock(fromSec) {
+      var c = Sound.context();
+      if (!c) { toast('这个浏览器不能播放音频', 3000); return false; }
+      if (c.state === 'suspended' && c.resume) c.resume();
+      baseSec = fromSec;
+      baseAudio = c.currentTime + 0.08;
+      resetSchedule(fromSec);
+      syncCoach(fromSec);
+      state.autoPressed = {};
+      state.flashes = [];
+      playing = true;
+      active = true;
+      finished = false;
+      clearInterval(timer);
+      timer = setInterval(schedule, 30);
+      updateUI();
+      updateHud();
+      return true;
+    }
+
+    function play() {
+      if (!loaded) return;
+      if (playing) { pause(); return; }
+      if (!active || finished) {
+        releaseHeldKeys();
+        releasePointerNote();
+        Sound.allOff();
+        Sound.setPedal(false);
+        if (state.coach) state.coach.reset();
+        var from = finished ? startSec : (baseSec > startSec ? baseSec : startSec);
+        if (!startClock(from)) return;
+      } else {
+        if (!startClock(baseSec)) return;
+      }
+      schedule();
+    }
+
+    function pause() {
+      if (!playing) return;
+      baseSec = currentSec();
+      playing = false;
+      clearInterval(timer);
+      timer = null;
+      Sound.cancelAuto(0.06);
+      state.autoPressed = {};
+      syncCoach(baseSec);
+      updateUI();
+      updateHud();
+    }
+
+    function stop(alsoResetCoach) {
+      playing = false;
+      active = false;
+      finished = false;
+      clearInterval(timer);
+      timer = null;
+      Sound.cancelAuto(0.08);
+      Sound.setPedal(false);
+      state.autoPressed = {};
+      state.flashes = [];
+      baseSec = startSec;
+      resetSchedule(startSec);
+      state.viewBeat = startBeat;
+      state.targetBeat = startBeat;
+      if (alsoResetCoach !== false && state.coach) {
+        state.coach.reset();
+        updateStats();
+      }
+      updateUI();
+    }
+
+    function finish() {
+      if (!playing && finished) return;
+      playing = false;
+      active = false;
+      finished = true;
+      clearInterval(timer);
+      timer = null;
+      Sound.setPedal(false);
+      var coach = state.coach;
+      if (coach) {
+        syncCoach(endSec);
+        coach.p = coach.active.length;
+        coach.finished = true;
+        updateHud();
+      }
+      state.autoPressed = {};
+      $('hudMeasure').textContent = '自动弹奏结束';
+      $('hudHint').textContent = '';
+      $('accCap').textContent = '播放结束';
+      $('accNum').textContent = '—';
+      $('progress').style.width = '100%';
+      $('playFill').style.width = '100%';
+      $('playTime').textContent = fmtTime(endSec - startSec) + ' / ' + fmtTime(endSec - startSec);
+      updateUI();
+      toast('自动弹奏结束', 1800);
+    }
+
+    function loop() {
+      Sound.cancelAuto(0.12);
+      state.flashes = [];
+      if (state.coach) state.coach.reset();
+      if (!startClock(startSec)) return;
+      schedule();
+    }
+
+    function seekFraction(f) {
+      if (!loaded) return;
+      f = Math.max(0, Math.min(1, f));
+      var target = startSec + (endSec - startSec) * f;
+      if (!active) {
+        finished = false;
+        baseSec = target;
+        if (state.coach) state.coach.reset();
+        syncCoach(target);
+        state.viewBeat = beatAtSec(target, state.score.tempos);
+        state.targetBeat = state.viewBeat;
+        updateStats();
+        updateUI();
+        return;
+      }
+      Sound.cancelAuto(0.06);
+      state.autoPressed = {};
+      if (playing) {
+        if (!startClock(target)) return;
+        schedule();
+      } else {
+        baseSec = target;
+        syncCoach(target);
+        updateHud();
+      }
+      updateUI();
+    }
+
+    function load() {
+      stop(false);
+      loaded = buildNotes();
+      finished = false;
+      active = false;
+      baseSec = startSec;
+      if (state.coach) state.coach.reset();
+      state.viewBeat = startBeat;
+      state.targetBeat = startBeat;
+      updateUI();
+      if (state.score) updateStats();
+    }
+
+    function frame() {
+      if (!active) return;
+      if (!playing) { updateUI(); return; }
+      if (Sound.now() + 0.001 < baseAudio) { updateUI(); return; }
+      var sec = currentSec();
+      var beat = beatAtSec(sec, state.score.tempos);
+      state.viewBeat = beat;
+      state.targetBeat = beat;
+      advanceVisual(beat);
+      state.autoPressed = autoPressedAt(beat);
+      var now = Date.now();
+      if (now - lastUI > 80) {
+        lastUI = now;
+        updateUI();
+        updateHud();
+      }
+      if (sec >= endSec - 1e-4) {
+        if ($('playLoop').checked) loop(); else finish();
+      }
+    }
+
+    function toggleSpeed() {
+      var s = Number($('playSpeed').value);
+      if (!isFinite(s) || s <= 0) s = 1;
+      if (s === speed) return;
+      var cur = active ? currentSec() : baseSec;
+      speed = s;
+      if (playing) {
+        Sound.cancelAuto(0.06);
+        if (!startClock(cur)) return;
+        schedule();
+      } else {
+        baseSec = cur;
+      }
+      updateUI();
+    }
+
+    function switchHandAll() {
+      if (state.hand === 'all' || !state.rawScore || state.rawScore.staves.length < 2) return;
+      var from = state.rangeFrom;
+      var to = state.rangeTo;
+      switchHand('all');
+      if (from !== state.rangeFrom || to !== state.rangeTo) {
+        var lo = state.score.measureMin;
+        var hi = state.score.measureMax;
+        from = Math.max(lo, Math.min(from, hi));
+        to = Math.max(lo, Math.min(to, hi));
+        if (to >= from) {
+          $('fromMeasure').value = from;
+          $('toMeasure').value = to;
+          state.rangeFrom = from;
+          state.rangeTo = to;
+          rebuild(true);
+        }
+      }
+    }
+
+    $('playBtn').addEventListener('click', play);
+    $('playStopBtn').addEventListener('click', function () { stop(true); });
+    $('playSpeed').addEventListener('change', toggleSpeed);
+    $('playTrack').addEventListener('click', function (e) {
+      var r = this.getBoundingClientRect();
+      if (r.width <= 0) return;
+      seekFraction((e.clientX - r.left) / r.width);
+    });
+    $('playHint').addEventListener('click', function () {
+      switchHandAll();
+    });
+    updateUI();
+
+    return {
+      load: load,
+      frame: frame,
+      play: play,
+      pause: pause,
+      stop: stop,
+      seek: seekFraction,
+      isActive: function () { return active; },
+      isPlaying: function () { return playing; },
+      isLoaded: function () { return loaded; },
+      currentBeat: currentBeat
+    };
+  })();
+
+  /* ------------------------------------------------------------ 判定入口 */
+  function noteOn(midi, velocity) {
+    if (typeof Playback !== 'undefined' && Playback.isActive()) return;
+    state.pressed[midi] = true;
+    if (state.inputMode !== 'midi') Sound.play(midi, velocity);
+
+    if (!state.coach) return;
+    var res = state.coach.noteOn(midi, performance.now());
+    state.flashes.push({
+      midi: midi,
+      kind: res.type === 'hit' || res.type === 'jump' ? 'good' : 'bad',
+      t0: Date.now()
+    });
+
+    var cur = state.coach.currentEvent();
+    if (cur) state.targetBeat = cur.beats;
+    else if (state.coach.active.length) {
+      state.targetBeat = state.coach.active[state.coach.active.length - 1].beats;
+    }
+
+    updateStats();
+    if (state.coach.finished && !state.finishedHandled) onPassEnd();
+  }
+
+  function noteOff(midi) {
+    delete state.pressed[midi];
+    if (state.inputMode !== 'midi') Sound.noteOff(midi);
+  }
+
+  function humanVelocity(base) {
+    return Math.max(1, Math.min(127, Math.round(base + (Math.random() - 0.5) * 10)));
+  }
+
+  function onPassEnd() {
+    state.finishedHandled = true;
+    var r = state.coach.passResult();
+
+    if (state.loop) {
+      toast('第 ' + state.coach.passes + ' 遍 · ' + r.accuracy + '%', 1600);
+      var self = state.coach;
+      setTimeout(function () {
+        if (state.coach !== self) return;
+        self.reset();
+        state.finishedHandled = false;
+        var first = self.active[0];
+        state.targetBeat = first ? first.beats : 0;
+        state.viewBeat = state.targetBeat;
+        updateStats();
+      }, 1100);
+      return;
+    }
+    showReport(r);
+  }
+
+  /* ---------------------------------------------------------------- 报告 */
+  function showReport(r) {
+    $('rAcc').textContent = String(r.accuracy);
+    var st = r.stats;
+    $('rCap').textContent = r.accuracy >= 95 ? '几乎没错，可以往下走了'
+      : r.accuracy >= 85 ? '已经成型，剩下的是熟练度'
+      : r.accuracy >= 60 ? '结构对了，个别地方要抠'
+      : '先慢下来，分手练这一段';
+
+    $('reportSub').textContent = (state.score ? state.score.title : '') +
+      '　第 ' + state.rangeFrom + '–' + state.rangeTo + ' 小节';
+
+    var rows = [
+      ['弹对', st.correct, 'good'],
+      ['错音', st.wrong, st.wrong ? 'bad' : ''],
+      ['漏音', st.missed, st.missed ? 'warn' : '']
+    ];
+    if (r.rhythm) {
+      rows.push(['平均速度', r.rhythm.bpm + ' bpm', '']);
+      rows.push(['节奏波动', '±' + r.rhythm.driftMs + ' ms', '']);
+    }
+    $('rMetrics').innerHTML = rows.map(function (row) {
+      return '<div class="metric ' + row[2] + '"><span>' + row[0] + '</span><b>' + row[1] + '</b></div>';
+    }).join('');
+
+    var weak = r.weakest.filter(function (m) { return m.rate < 100; }).slice(0, 4);
+    if (!weak.length) {
+      $('rWeakest').innerHTML = '<h4>没有明显薄弱的小节</h4>';
+    } else {
+      $('rWeakest').innerHTML = '<h4>最该再练的小节</h4>' + weak.map(function (m) {
+        var pct = Math.max(0, Math.min(100, m.rate));
+        return '<div class="weak-row">' +
+          '<span class="m">第 ' + m.measure + ' 小节</span>' +
+          '<span class="bar"><i style="width:' + pct + '%"></i></span>' +
+          '<span class="r">' + pct + '%</span>' +
+          '</div>';
+      }).join('');
+    }
+    $('backdrop').classList.add('show');
+  }
+
+  function hideReport() { $('backdrop').classList.remove('show'); }
+
+  /* ---------------------------------------------------------- MIDI 设备 */
+  var midiAccess = null;
+  var activeInput = null;
+
+  function handleMidiMessage(e) {
+    if (state.inputMode !== 'midi') return;
+    var d = e.data;
+    var type = d[0] & 0xf0;
+    var midi = d[1];
+    var vel = d[2] || 0;
+    if (type === 0x90 && vel > 0) noteOn(midi, vel);
+    else if (type === 0x80 || (type === 0x90 && vel === 0)) noteOff(midi);
+  }
+
+  function bindInput(input) {
+    if (activeInput) activeInput.onmidimessage = null;
+    activeInput = input;
+    if (input) input.onmidimessage = handleMidiMessage;
+    setStatus(input ? (input.name || 'MIDI 键盘') : '未连接电钢琴', input ? 'on' : '');
+  }
+
+  async function connectMidi() {
+    if (!navigator.requestMIDIAccess) {
+      setStatus('换个浏览器', 'err');
+      $('deviceSelect').hidden = true;
+      if (!state.userChoseMode) setMode('keys', false);
+      toast('这个浏览器读不到 MIDI 设备，已切到电脑键盘。要用电钢琴请用 Chrome 或 Edge。', 8000);
+      return;
+    }
+    try {
+      midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+    } catch (err) {
+      setStatus('MIDI 不可用', 'err');
+      var why = location.protocol === 'file:'
+        ? '浏览器拦住了本地文件的 MIDI。双击同目录的「启动本地服务器.bat」，它会自动打开可用版本。'
+        : 'MIDI 权限被拒绝。点地址栏左侧的图标，允许使用 MIDI 设备后刷新。';
+      if (!state.userChoseMode) setMode('keys', false);
+      toast(why, 9000);
+      console.warn('requestMIDIAccess 失败:', err);
+      return;
+    }
+
+    var list = [];
+    midiAccess.inputs.forEach(function (input) { list.push(input); });
+
+    var sel = $('deviceSelect');
+    sel.innerHTML = '';
+    list.forEach(function (input, i) {
+      var opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = input.name || ('设备 ' + (i + 1));
+      sel.appendChild(opt);
+    });
+    sel.hidden = list.length < 2;
+
+    if (list.length) {
+      sel.onchange = function () { bindInput(list[Number(sel.value)] || list[0]); };
+      bindInput(list[0]);
+      if (!state.userChoseMode) setMode('midi', false);
+    } else {
+      bindInput(null);
+      setStatus('没找到 MIDI 设备', '');
+      if (!state.userChoseMode) setMode('keys', false);
+    }
+
+    midiAccess.onstatechange = function () { connectMidi(); };
+  }
+
+  /* ------------------------------------------------ 输入方式：组与键位 */
+  /* 一个「组」= 一个八度：C 到 B，共 12 个半音、7 个白键。
+     数字键 1–7 换组；键盘输入只发当前组的 7 个白键（Shift 加半音）。 */
+
+  var GROUP_WHITE = [0, 2, 4, 5, 7, 9, 11];
+  var GROUP_KEY = { a: 0, s: 1, d: 2, f: 3, g: 4, h: 5, j: 6 };
+  var heldMidi = {};
+
+  function groupBase() { return (state.group + 1) * 12; }
+
+  function groupLabel() {
+    return core.midiToName(groupBase()) + '–' + core.midiToName(groupBase() + 11);
+  }
+
+  function setGroup(g) {
+    g = Math.max(0, Math.min(9, g | 0));
+    if (g === state.group) return;
+    state.group = g;
+    var now = $('groupNow');
+    if (now) now.textContent = groupLabel();
+    var note = $('groupNote');
+    if (note) note.textContent = '第 ' + g + ' 组';
+    if (state.coach) updateStats();
+  }
+
+  function updateModeHint() {
+    var hint = $('modeHint');
+    if (!hint) return;
+    if (state.inputMode === 'midi') {
+      hint.textContent = (activeInput ? '用琴键弹。' : '还没连上琴。插好 USB 后刷新页面，或先换「鼠标」「键盘」。')
+        + '音效只在鼠标、键盘模式下响。';
+    } else if (state.inputMode === 'mouse') {
+      hint.textContent = '点下面的琴键发声，按得越靠下越响。数字 1–7 换组，空格＝延音踏板。';
+    } else {
+      hint.textContent = 'A S D F G H J 弹当前组的 7 个白键，Shift 加半音，数字 1–7 换组，空格＝延音踏板。';
+    }
+  }
+
+  function releaseHeldKeys() {
+    for (var k in heldMidi) {
+      if (heldMidi[k] != null) noteOff(heldMidi[k]);
+      delete heldMidi[k];
+    }
+  }
+
+  function releasePointerNote() {
+    if (state.pointerNote != null) {
+      noteOff(state.pointerNote);
+      state.pointerNote = null;
+    }
+  }
+
+  function setMode(mode, byUser) {
+    if (byUser) state.userChoseMode = true;
+    state.inputMode = mode;
+    var btns = document.querySelectorAll('.seg button');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed',
+        btns[i].getAttribute('data-mode') === mode ? 'true' : 'false');
+    }
+    releaseHeldKeys();
+    releasePointerNote();
+    Sound.allOff();
+    updateModeHint();
+    if (state.coach) updateStats();
+  }
+
+  var modeButtons = document.querySelectorAll('.seg button');
+  for (var mb = 0; mb < modeButtons.length; mb++) {
+    modeButtons[mb].addEventListener('click', function () {
+      setMode(this.getAttribute('data-mode'), true);
+    });
+  }
+
+  /* ------------------------------------------------------------ 电脑键盘 */
+
+  function isTypingTarget(e) {
+    var t = e.target && e.target.tagName;
+    return t === 'INPUT' || t === 'SELECT' || t === 'TEXTAREA';
+  }
+
+  window.addEventListener('keydown', function (e) {
+    if (isTypingTarget(e)) return;
+    var k = e.key.toLowerCase();
+
+    // 空格＝延音踏板：松开空格时才制音，和真琴的踏板一样
+    if ((state.inputMode === 'mouse' || state.inputMode === 'keys') &&
+        (k === ' ' || e.code === 'Space')) {
+      if (!e.repeat) Sound.setPedal(true);
+      e.preventDefault();
+      return;
+    }
+
+    // 数字键换组：鼠标 / 键盘模式都可用
+    if (state.inputMode === 'mouse' || state.inputMode === 'keys') {
+      if (/^[1-7]$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        setGroup(parseInt(k, 10));
+        e.preventDefault();
+        return;
+      }
+    }
+
+    if (state.inputMode !== 'keys') return;
+    if (!(k in GROUP_KEY)) return;
+    if (e.repeat || heldMidi[k] != null) return;
+
+    var midi = groupBase() + GROUP_WHITE[GROUP_KEY[k]] + (e.shiftKey ? 1 : 0);
+    if (midi < 0 || midi > 127) return;
+    heldMidi[k] = midi;
+    noteOn(midi, humanVelocity(90));
+    e.preventDefault();
+  });
+
+  window.addEventListener('keyup', function (e) {
+    var k = e.key.toLowerCase();
+    if ((state.inputMode === 'mouse' || state.inputMode === 'keys') &&
+        (k === ' ' || e.code === 'Space')) {
+      Sound.setPedal(false);
+      e.preventDefault();
+      return;
+    }
+    if (!(k in GROUP_KEY)) return;
+    if (heldMidi[k] == null) return;
+    noteOff(heldMidi[k]);
+    delete heldMidi[k];
+  });
+
+  /* ---------------------------------------------------------------- 鼠标 */
+
+  function keyAtPoint(clientX, clientY) {
+    var L = state.layout;
+    if (!L) return null;
+    var r = canvas.getBoundingClientRect();
+    var x = clientX - r.left;
+    var y = clientY - r.top;
+    var K = Math.max(CFG.keyAreaMin, Math.min(H * CFG.keyAreaRatio, CFG.keyAreaMax));
+    var topY = H - K - 1;
+    if (y < topY || y > H) return null;
+
+    var m, rect;
+    for (m = L.lo; m <= L.hi; m++) {
+      rect = L.xs[m];
+      if (!rect || rect.white) continue;
+      if (x >= rect.x && x <= rect.x + rect.w && y <= topY + K * 0.62) return m;
+    }
+    for (m = L.lo; m <= L.hi; m++) {
+      rect = L.xs[m];
+      if (!rect || !rect.white) continue;
+      if (x >= rect.x && x <= rect.x + rect.w) return m;
+    }
+    return null;
+  }
+
+  function pointerVelocity(clientY) {
+    var r = canvas.getBoundingClientRect();
+    var y = clientY - r.top;
+    var K = Math.max(CFG.keyAreaMin, Math.min(H * CFG.keyAreaRatio, CFG.keyAreaMax));
+    var topY = H - K - 1;
+    var f = Math.max(0, Math.min(1, (y - topY) / K));
+    return Math.round(70 + 45 * f);   // 琴键靠上轻、靠下重
+  }
+
+  function pressAtPoint(clientX, clientY) {
+    var m = keyAtPoint(clientX, clientY);
+    if (m == null) return;
+    setGroup(Math.max(0, Math.floor(m / 12) - 1));
+    state.pointerNote = m;
+    noteOn(m, pointerVelocity(clientY));
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (state.inputMode !== 'mouse') return;
+    e.preventDefault();
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+    }
+    pressAtPoint(e.clientX, e.clientY);
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    if (state.inputMode !== 'mouse' || state.pointerNote == null) return;
+    var m = keyAtPoint(e.clientX, e.clientY);
+    if (m == null || m === state.pointerNote) return;
+    noteOff(state.pointerNote);
+    pressAtPoint(e.clientX, e.clientY);
+  });
+
+  canvas.addEventListener('pointerup', releasePointerNote);
+  canvas.addEventListener('pointercancel', releasePointerNote);
+  canvas.addEventListener('pointerleave', releasePointerNote);
+  window.addEventListener('blur', function () {
+    Sound.setPedal(false);
+    releasePointerNote();
+    releaseHeldKeys();
+  });
+
+  /* ---------------------------------------------------------------- 事件 */
+  $('drop').addEventListener('click', function () { $('fileInput').click(); });
+
+  $('fileInput').addEventListener('change', async function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      var score = await scoreFromFile(file);
+      loadScore(score);
+      toast('已载入 ' + score.events.length + ' 个和弦位置');
+    } catch (err) {
+      toast(err.message || '载入失败', 4000);
+    }
+    e.target.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach(function (t) {
+    window.addEventListener(t, function (e) {
+      e.preventDefault();
+      $('drop').classList.add('over');
+    });
+  });
+  ['dragleave', 'drop'].forEach(function (t) {
+    window.addEventListener(t, function (e) {
+      e.preventDefault();
+      if (t === 'drop' || (e.relatedTarget == null)) $('drop').classList.remove('over');
+    });
+  });
+  window.addEventListener('drop', async function (e) {
+    e.preventDefault();
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    try {
+      var score = await scoreFromFile(file);
+      loadScore(score);
+      toast('已载入 ' + score.events.length + ' 个和弦位置');
+    } catch (err) {
+      toast(err.message || '载入失败', 4000);
+    }
+  });
+
+  $('restartBtn').addEventListener('click', function () {
+    if (!state.coach) return;
+    if (Playback.isLoaded()) Playback.stop(true);
+    hideReport();
+    state.coach.reset();
+    state.finishedHandled = false;
+    var first = state.coach.active[0];
+    state.targetBeat = first ? first.beats : 0;
+    state.viewBeat = state.targetBeat;
+    updateStats();
+  });
+
+  $('skipBtn').addEventListener('click', function () {
+    if (!state.coach) return;
+    state.coach.skipCurrent();
+    var cur = state.coach.currentEvent();
+    state.targetBeat = cur ? cur.beats : state.targetBeat;
+    updateStats();
+    if (state.coach.finished && !state.finishedHandled) onPassEnd();
+  });
+
+  $('soundCheck').addEventListener('change', function (e) {
+    Sound.setEnabled(e.target.checked);
+    $('volRange').disabled = !e.target.checked;
+  });
+
+  $('volRange').addEventListener('input', function (e) {
+    Sound.setVolume(Number(e.target.value) / 100);
+  });
+
+  $('loopCheck').addEventListener('change', function (e) {
+    state.loop = e.target.checked;
+    if (state.coach) state.coach.loop = state.loop;
+  });
+
+  $('strictCheck').addEventListener('change', function (e) {
+    state.strict = e.target.checked;
+    if (state.coach) state.coach.strict = state.strict;
+  });
+
+  function applyRange() {
+    if (!state.score) return;
+    var from = parseInt($('fromMeasure').value, 10);
+    var to = parseInt($('toMeasure').value, 10);
+    if (!isFinite(from)) from = state.score.measureMin;
+    if (!isFinite(to)) to = state.score.measureMax;
+    if (to < from) { var t = from; from = to; to = t; }
+    from = Math.max(state.score.measureMin, Math.min(from, state.score.measureMax));
+    to = Math.max(state.score.measureMin, Math.min(to, state.score.measureMax));
+    $('fromMeasure').value = from;
+    $('toMeasure').value = to;
+    state.rangeFrom = from;
+    state.rangeTo = to;
+    hideReport();
+    rebuild(true);
+  }
+
+  $('fromMeasure').addEventListener('change', applyRange);
+  $('toMeasure').addEventListener('change', applyRange);
+
+  var HAND_LABEL = { all: '全部', right: '右手', left: '左手' };
+
+  function switchHand(hand) {
+    if (!state.rawScore || state.rawScore.staves.length < 2) return false;
+    state.hand = hand;
+    $('handBtn').textContent = '左右手：' + HAND_LABEL[hand];
+
+    state.score = core.applyHand(state.rawScore, hand);
+    state.rangeFrom = state.score.measureMin;
+    state.rangeTo = state.score.measureMax;
+    $('fromMeasure').value = state.rangeFrom;
+    $('toMeasure').value = state.rangeTo;
+    $('fromMeasure').max = state.score.measureMax;
+    $('toMeasure').max = state.score.measureMax;
+    hideReport();
+    rebuild(true);
+    updateStats();
+    return true;
+  }
+
+  $('handBtn').addEventListener('click', function () {
+    var order = ['all', 'right', 'left'];
+    switchHand(order[(order.indexOf(state.hand) + 1) % order.length]);
+  });
+
+  $('againBtn').addEventListener('click', function () {
+    if (Playback.isLoaded()) Playback.stop(true);
+    hideReport();
+    state.coach.reset();
+    state.finishedHandled = false;
+    var first = state.coach.active[0];
+    state.targetBeat = first ? first.beats : 0;
+    state.viewBeat = state.targetBeat;
+    updateStats();
+  });
+
+  $('closeBtn').addEventListener('click', hideReport);
+  $('backdrop').addEventListener('click', function (e) {
+    if (e.target === $('backdrop')) hideReport();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') hideReport();
+  });
+
+  /* ------------------------------------------------------------ 示例谱 */
+  function demoScore() {
+    function note(name, dur, staff, isChord) {
+      var m = /^([A-G])(#|b)?(\d)$/.exec(name);
+      var alter = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
+      return '<note>' + (isChord ? '<chord/>' : '') +
+        '<pitch><step>' + m[1] + '</step>' +
+        (alter ? '<alter>' + alter + '</alter>' : '') +
+        '<octave>' + m[3] + '</octave></pitch>' +
+        '<duration>' + dur + '</duration><voice>1</voice>' +
+        '<type>' + (dur >= 4 ? 'whole' : dur >= 2 ? 'half' : 'quarter') + '</type>' +
+        '<staff>' + staff + '</staff></note>';
+    }
+
+    var bars = [
+      { mel: [['C4', 1], ['C4', 1], ['G4', 1], ['G4', 1]], bass: 'C3' },
+      { mel: [['A4', 1], ['A4', 1], ['G4', 2]], bass: 'F3' },
+      { mel: [['F4', 1], ['F4', 1], ['E4', 1], ['E4', 1]], bass: 'C3' },
+      { mel: [['D4', 1], ['D4', 1], ['C4', 2]], bass: 'G2' },
+      { mel: [['G4', 1], ['G4', 1], ['F4', 1], ['F4', 1]], bass: 'C3' },
+      { mel: [['E4', 1], ['E4', 1], ['D4', 2]], bass: 'F3' },
+      { mel: [['G4', 1], ['G4', 1], ['F4', 1], ['F4', 1]], bass: 'C3' },
+      { mel: [['E4', 1], ['E4', 1], ['D4', 2]], bass: 'G2' }
+    ];
+
+    var body = bars.map(function (bar, i) {
+      var mel = bar.mel.map(function (n) { return note(n[0], n[1], 1, false); }).join('');
+      var bass = note(bar.bass, 4, 2, false);
+      return '<measure number="' + (i + 1) + '">' +
+        (i === 0 ? '<attributes><divisions>1</divisions>' +
+          '<time><beats>4</beats><beat-type>4</beat-type></time>' +
+          '<clef><sign>G</sign><line>2</line></clef></attributes>' : '') +
+        mel + '<backup><duration>4</duration></backup>' + bass +
+        '</measure>';
+    }).join('');
+
+    return '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<score-partwise version="3.1">' +
+      '<work><work-title>小星星（左右手示例）</work-title></work>' +
+      '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>' +
+      '<part id="P1">' + body + '</part></score-partwise>';
+  }
+
+  $('demoBtn').addEventListener('click', function () {
+    try {
+      var score = core.parseMusicXML(demoScore(), { fallbackTitle: '小星星' });
+      loadScore(score);
+      var noPiano = state.inputMode !== 'midi' && score.staves.length >= 2;
+      if (noPiano) switchHand('right');
+      toast(noPiano
+        ? (state.inputMode === 'keys'
+          ? '没接琴，已切到右手：用 A S D F G H J 弹旋律'
+          : '没接琴，已切到右手：点屏幕上的琴键弹旋律')
+        : '示例已载入，从 C4 开始弹', noPiano ? 6000 : 1800);
+    } catch (err) {
+      toast('示例载入失败：' + err.message, 4000);
+    }
+  });
+
+  /* ---------------------------------------------------------------- 启动 */
+  resize();
+  setMode(state.inputMode, false);
+  Sound.warmup();
+  requestAnimationFrame(frame);
+  connectMidi();
+  setTimeout(function () {
+    if (!state.score) $('hudHint').textContent = '按任意键试听判定';
+  }, 600);
+})();
+</script>
+</body>
+</html>
