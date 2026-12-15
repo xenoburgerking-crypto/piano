@@ -18,6 +18,8 @@ import com.qinpan.coach.core.Score
 import com.qinpan.coach.core.ScoreEvent
 import com.qinpan.coach.core.applyHand
 import com.qinpan.coach.core.beatAtSec
+import com.qinpan.coach.core.buildDisplayMusicXml
+import com.qinpan.coach.core.extractMusicXmlText
 import com.qinpan.coach.core.parseMusicXML
 import com.qinpan.coach.core.parseScoreFile
 import com.qinpan.coach.core.secAtBeats
@@ -93,6 +95,8 @@ class AppController(context: Context) {
     /* ------------------------------ 引擎状态 ------------------------------ */
     var rawScore: Score? = null
     var score: Score? = null
+    var scoreXml by mutableStateOf<String?>(null)
+    private var fallbackXml: String? = null
     var hand: String = "all"
     var userChoseMode: Boolean = false
     var coach: Coach? = null
@@ -193,6 +197,7 @@ class AppController(context: Context) {
     fun loadScoreFromBytes(bytes: ByteArray, fileName: String) {
         try {
             val s = parseScoreFile(bytes, fileName)
+            scoreXml = extractMusicXmlText(bytes, fileName)
             loadScore(s)
             toast("已载入 ${s.events.size} 个和弦位置")
         } catch (e: Exception) {
@@ -200,8 +205,41 @@ class AppController(context: Context) {
         }
     }
 
+    fun currentSheetMeasure(): Int {
+        val m = coach?.currentEvent()?.measure
+        if (m != null && m > 0) return m
+        return measureMin.coerceAtLeast(1)
+    }
+
+    // 供 OSMD 逐音符光标使用："beat|midi,midi|measure"
+    fun currentSheetState(): String? {
+        val c = coach ?: return null
+        val ev: ScoreEvent = if (pbActive && pbPlaying) {
+            if (c.p > 0) c.active.getOrNull(c.p - 1) ?: c.active.firstOrNull() ?: return null
+            else c.active.firstOrNull() ?: return null
+        } else {
+            c.currentEvent() ?: c.active.lastOrNull() ?: return null
+        }
+        val beat = (Math.round(ev.beats * 1000) / 1000.0).toString()
+        val midis = ev.midis.joinToString(",")
+        return "$beat|$midis|${ev.measure ?: 0}"
+    }
+
+    fun getOrBuildFallbackXml(): String {
+        fallbackXml?.let { return it }
+        val s = rawScore ?: return ""
+        val xml = try {
+            buildDisplayMusicXml(s)
+        } catch (e: Exception) {
+            ""
+        }
+        fallbackXml = xml
+        return xml
+    }
+
     private fun loadScore(s: Score) {
         rawScore = s
+        fallbackXml = null
         hand = "all"
         handLabel = "左右手：全部"
         score = s
@@ -588,7 +626,9 @@ class AppController(context: Context) {
 
     fun loadDemo() {
         try {
-            val s = parseMusicXML(demoScoreXml(), "小星星")
+            val xml = demoScoreXml()
+            val s = parseMusicXML(xml, "小星星")
+            scoreXml = xml
             loadScore(s)
             val noPiano = inputMode != "ble" && s.staves.size >= 2
             if (noPiano) switchHand("right")

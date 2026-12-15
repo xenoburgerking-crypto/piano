@@ -1,5 +1,10 @@
 ﻿package com.qinpan.coach.ui
 
+import android.annotation.SuppressLint
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +44,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import com.qinpan.coach.AppController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.util.Locale
 
 object Colors {
@@ -193,13 +201,75 @@ private fun TopBar(c: AppController) {
 
 /* ------------------------------ 舞台 ------------------------------ */
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SheetWebView(c: AppController, xmlKey: String, modifier: Modifier = Modifier) {
+    var pageReady by remember { mutableStateOf(false) }
+    val webRef = remember { mutableStateOf<WebView?>(null) }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.allowFileAccess = true
+                setBackgroundColor(0xFFF7F4EC.toInt())
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        pageReady = true
+                    }
+                }
+                addJavascriptInterface(object {
+                    @JavascriptInterface
+                    fun getXml(): String = c.scoreXml ?: ""
+                    @JavascriptInterface
+                    fun getFallbackXml(): String = c.getOrBuildFallbackXml()
+                    @JavascriptInterface
+                    fun onStatus(s: String) {
+                        Log.d("Sheet", s)
+                    }
+                }, "AndroidSheet")
+                loadUrl("file:///android_asset/sheet/index.html")
+                webRef.value = this
+            }
+        },
+        onRelease = { it.destroy() }
+    )
+    LaunchedEffect(pageReady, xmlKey) {
+        if (!pageReady) return@LaunchedEffect
+        webRef.value?.evaluateJavascript("renderXml()", null)
+    }
+    LaunchedEffect(pageReady, xmlKey) {
+        if (!pageReady) return@LaunchedEffect
+        var last: String? = null
+        while (isActive) {
+            val st = c.currentSheetState()
+            if (st != null && st != last) {
+                last = st
+                webRef.value?.evaluateJavascript("setPlayState('$st')", null)
+            }
+            delay(60)
+        }
+    }
+}
+
 @Composable
 private fun StageArea(c: AppController, modifier: Modifier = Modifier) {
-    Box(modifier.background(Colors.ink)) {
+    BoxWithConstraints(modifier.background(Colors.ink)) {
+        val keyH = maxOf(64.dp, minOf(maxHeight * 0.24f, 118.dp))
         AndroidView(
             factory = { ctx -> PianoStageView(ctx, c) },
             modifier = Modifier.fillMaxSize()
         )
+        val xml = c.scoreXml
+        if (xml != null) {
+            SheetWebView(
+                c = c,
+                xmlKey = xml,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 40.dp, bottom = keyH + 1.dp)
+            )
+        }
         // 顶部进度线
         Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.line)) {
             val f = c.progressPct.coerceIn(0f, 1f)

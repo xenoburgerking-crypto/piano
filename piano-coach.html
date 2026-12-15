@@ -1645,12 +1645,17 @@ if (typeof module !== 'undefined' && module.exports) {
       if (ev.beats < beatLo - 2) continue;
 
       var y = beatToY(ev.beats, playY, pxPerBeat);
-      var h = Math.max(9, Math.min(ev.durBeats * pxPerBeat * 0.9, pxPerBeat * 2.5));
 
       for (var n = 0; n < ev.midis.length; n++) {
         var midi = ev.midis[n];
         var rect = keyRect(midi);
         if (!rect) continue;
+
+        // 和弦里每个音各按自己的时值画；用事件最大时长会把短音拉长，压到后面的同音块上
+        var noteDur = 0;
+        for (var k = 0; k < ev.notes.length; k++) if (ev.notes[k].midi === midi) noteDur = Math.max(noteDur, ev.notes[k].durBeats);
+        if (!noteDur) noteDur = ev.durBeats;
+        var h = Math.max(9, Math.min(noteDur * pxPerBeat * 0.9, pxPerBeat * 2.5));
 
         var kind;
         if (i < p) kind = 'past';

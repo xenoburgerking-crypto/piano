@@ -1,0 +1,401 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+  html,body{margin:0;padding:0;width:100%;background:#f7f4ec;overflow:hidden;}
+  /* Android WebView 里百分比高度/100vh 会算成 0，滚动容器只能用 fixed 定位撑满视口 */
+  #scroller{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;background:#f7f4ec;-webkit-overflow-scrolling:touch;}
+  #sheet{padding:6px 6px 28px 6px;}
+  #sheet svg{width:100%!important;height:auto!important;display:block;}
+</style>
+</head>
+<body>
+<div id="scroller"><div id="sheet"></div></div>
+<script src="osmd.min.js"></script>
+<script>
+var osmd = null;
+var boxes = [];          // [{num,x,y,w,h}] 小节框，单位：SVG 用户坐标
+var noteIndex = [];      // 每个可发声音符：{gn,x,y,w,h,beat,midi,measure,staff}
+var notesByMidi = {};    // midi -> [note entry]
+var curNum = null;
+var lastStateStr = null;
+var lastAppliedStr = null;
+var lastBeat = null;
+var activeEntries = [];
+var historyEntries = [];
+var coloredSet = [];
+
+var COLOR_ACTIVE = '#c07f12';
+var COLOR_PAST = '#2e9c74';
+var COLOR_DEFAULT = '#000000';
+var PAINT_OPTS = {
+  applyToNoteheads: true,
+  applyToStem: true,
+  applyToFlag: true,
+  applyToModifiers: true,
+  applyToLedgerLines: true,
+  applyToBeams: false,
+  applyToSlurs: false,
+  applyToTies: false,
+  applyToLyrics: false,
+  applyToGlissandi: false
+};
+
+function status(s){ try { AndroidSheet.onStatus(String(s)); } catch(e) { } }
+
+function makeOsmd(host){
+  osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay(host, {
+    autoResize: false,
+    backend: 'svg',
+    drawTitle: false,
+    drawComposer: false,
+    drawingParameters: 'compacttight',
+    drawMeasureNumbers: true,
+    drawMeasureNumbersOnlyAtSystemStart: true,
+    measureNumberInterval: 1,
+    disableCursor: true,
+    followCursor: false
+  });
+  return osmd;
+}
+
+function renderWith(xml, isFallback){
+  var host = document.getElementById('sheet');
+  host.innerHTML = '';
+  boxes = [];
+  noteIndex = [];
+  notesByMidi = {};
+  activeEntries = [];
+  historyEntries = [];
+  coloredSet = [];
+  lastBeat = null;
+  lastAppliedStr = null;
+  var inst = makeOsmd(host);
+  inst.load(xml).then(function(){
+    inst.render();
+    buildBoxes();
+    buildNoteIndex();
+    if (lastStateStr !== null) applyState(lastStateStr, true);
+    var svg = document.querySelector('#sheet svg');
+    var vb = svg && svg.viewBox ? svg.viewBox.baseVal : null;
+    var maxRight = 0;
+    for (var i = 0; i < boxes.length; i++) maxRight = Math.max(maxRight, boxes[i].x + boxes[i].w);
+    status((isFallback ? 'fallback ' : '') + 'ok n=' + boxes.length + ' notes=' + noteIndex.length + ' vb=' + (vb ? vb.x + ',' + vb.y + ',' + vb.width + 'x' + vb.height : '?') + ' right=' + maxRight.toFixed(0) + ' zoom=' + inst.zoom);
+  }).catch(function(e){
+    var msg = (e && e.message ? e.message : e);
+    if (!isFallback) {
+      status('orig-err ' + msg);
+      var fb = null;
+      try { fb = AndroidSheet.getFallbackXml(); } catch (e2) { }
+      if (fb) { renderWith(fb, true); return; }
+    }
+    status('err ' + msg);
+  });
+}
+
+function renderXml(){
+  var xml = null;
+  try { xml = AndroidSheet.getXml(); } catch(e) { }
+  if (!xml) { status('no-xml'); return; }
+  curNum = null;
+  lastStateStr = null;
+  renderWith(xml, false);
+}
+
+// OSMD AbsolutePosition 单位是 OSMD unit（1 unit = 10 px，随 zoom 缩放）
+function buildBoxes(){
+  boxes = [];
+  var list = osmd.GraphicSheet.MeasureList;
+  if (!list) return;
+  var scale = 10 * (osmd.zoom || 1);
+  for (var i = 0; i < list.length; i++){
+    var col = list[i];
+    if (!col || !col.length) continue;
+    var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9, num = 0, ok = false;
+    for (var j = 0; j < col.length; j++){
+      var gm = col[j];
+      var ps = gm && gm.PositionAndShape;
+      if (!ps || !ps.AbsolutePosition || !ps.Size) continue;
+      var x = ps.AbsolutePosition.x, y = ps.AbsolutePosition.y;
+      var w = ps.Size.width, h = ps.Size.height;
+      minX = Math.min(minX, x); minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+      num = gm.MeasureNumber;
+      ok = true;
+    }
+    if (!ok) continue;
+    boxes.push({ num: num, x: minX * scale, y: minY * scale, w: (maxX - minX) * scale, h: (maxY - minY) * scale });
+  }
+}
+
+function buildNoteIndex(){
+  noteIndex = [];
+  notesByMidi = {};
+  var list = osmd.GraphicSheet.MeasureList;
+  if (!list) return;
+  for (var i = 0; i < list.length; i++){
+    var col = list[i];
+    if (!col || !col.length) continue;
+    for (var j = 0; j < col.length; j++){
+      var gm = col[j];
+      var entries = gm && gm.staffEntries;
+      if (!entries) continue;
+      for (var k = 0; k < entries.length; k++){
+        var gves = entries[k].graphicalVoiceEntries;
+        if (!gves) continue;
+        for (var g = 0; g < gves.length; g++){
+          var notes = gves[g].notes;
+          if (!notes) continue;
+          for (var n = 0; n < notes.length; n++){
+            var gn = notes[n];
+            var src = gn && gn.sourceNote;
+            if (!src) continue;
+            var isRest = false;
+            try { isRest = src.isRest ? src.isRest() : !!src.isRestFlag; } catch(e) { isRest = true; }
+            if (isRest) continue;
+            if (!src.Pitch) continue;
+            var midi = 0;
+            try { midi = src.halfTone + 12; } catch(e) { continue; }
+            var beat = 0;
+            try { beat = src.getAbsoluteTimestamp().RealValue * 4; } catch(e) { continue; }
+            var bb = null;
+            try {
+              var el = gn.getSVGGElement ? gn.getSVGGElement() : null;
+              if (el && el.getBBox) bb = el.getBBox();
+            } catch(e) { }
+            var e = {
+              idx: noteIndex.length,
+              gn: gn,
+              x: bb ? bb.x : 0,
+              y: bb ? bb.y : 0,
+              w: bb ? bb.width : 0,
+              h: bb ? bb.height : 0,
+              beat: beat,
+              midi: midi,
+              measure: gm.MeasureNumber,
+              staff: j
+            };
+            noteIndex.push(e);
+            if (!notesByMidi[midi]) notesByMidi[midi] = [];
+            notesByMidi[midi].push(e);
+          }
+        }
+      }
+    }
+  }
+}
+
+function findMeasureBox(num){
+  var best = boxes[0] || null, bestNum = -1e9;
+  for (var i = 0; i < boxes.length; i++){
+    if (boxes[i].num <= num && boxes[i].num >= bestNum){ bestNum = boxes[i].num; best = boxes[i]; }
+  }
+  if (best && best.num === num) return best;
+  // 二次精确/最近查找
+  var nearest = null, nd = 1e9;
+  for (var j = 0; j < boxes.length; j++){
+    var d = Math.abs(boxes[j].num - num);
+    if (d < nd){ nd = d; nearest = boxes[j]; }
+  }
+  return nd <= 1 ? nearest : best;
+}
+
+function paint(entry, color){
+  try { entry.gn.setColor(color, PAINT_OPTS); } catch(e) { }
+}
+
+function resetColors(){
+  for (var i = 0; i < coloredSet.length; i++) paint(coloredSet[i], COLOR_DEFAULT);
+  coloredSet = [];
+  activeEntries = [];
+  historyEntries = [];
+}
+
+function matchEntries(beat, midis){
+  var out = [];
+  var seen = {};
+  for (var m = 0; m < midis.length; m++){
+    var midi = midis[m];
+    var cands = notesByMidi[midi];
+    if (!cands) continue;
+    var best = null, bestDiff = 1e9;
+    for (var i = 0; i < cands.length; i++){
+      var d = Math.abs(cands[i].beat - beat);
+      if (d < bestDiff){ bestDiff = d; best = cands[i]; }
+    }
+    if (best && bestDiff <= 0.12){
+      if (!seen[best.idx]){ seen[best.idx] = true; out.push(best); }
+    }
+  }
+  return out;
+}
+
+function getSvg(){
+  return document.querySelector('#sheet svg');
+}
+
+function ensureCursorRect(){
+  var svg = getSvg();
+  if (!svg) return null;
+  var r = svg.querySelector('#sheet-cursor');
+  if (!r){
+    r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('id', 'sheet-cursor');
+    r.setAttribute('fill', 'rgba(216,168,80,0.22)');
+    r.setAttribute('stroke', 'rgba(216,168,80,0.55)');
+    r.setAttribute('stroke-width', '1.2');
+    r.setAttribute('rx', '3');
+    svg.appendChild(r);
+  }
+  r.style.display = '';
+  return r;
+}
+
+function hideCursorRect(){
+  var svg = getSvg();
+  if (!svg) return;
+  var r = svg.querySelector('#sheet-cursor');
+  if (r) r.style.display = 'none';
+}
+
+function ensureMeasureHighlight(){
+  var svg = getSvg();
+  if (!svg) return null;
+  var r = svg.querySelector('#sheet-hl');
+  if (!r){
+    r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('id', 'sheet-hl');
+    r.setAttribute('fill', 'rgba(216,168,80,0.20)');
+    r.setAttribute('rx', '4');
+    svg.appendChild(r);
+  }
+  r.style.display = '';
+  return r;
+}
+
+function hideMeasureHighlight(){
+  var svg = getSvg();
+  if (!svg) return;
+  var r = svg.querySelector('#sheet-hl');
+  if (r) r.style.display = 'none';
+}
+
+// 状态串: "beat|midi,midi|measure"
+function applyState(s, force){
+  if (s === null || s === undefined) return;
+  if (!force && s === lastAppliedStr) return;
+  if (!boxes.length) return;
+  lastAppliedStr = s;
+
+  var parts = String(s).split('|');
+  var beat = parseFloat(parts[0]) || 0;
+  var midis = (parts[1] || '').split(',').map(function(x){ return parseInt(x, 10); }).filter(function(x){ return !isNaN(x); });
+  var measure = parseInt(parts[2], 10) || 0;
+
+  if (lastBeat !== null && (beat < lastBeat - 0.01 || beat > lastBeat + 16)) {
+    resetColors();
+  }
+  lastBeat = beat;
+
+  // 上一个激活音符变绿
+  var nextEntries = matchEntries(beat, midis);
+  for (var i = 0; i < activeEntries.length; i++){
+    var old = activeEntries[i];
+    var stillActive = nextEntries.indexOf(old) >= 0;
+    if (!stillActive){ paint(old, COLOR_PAST); historyEntries.push(old); }
+  }
+  activeEntries = nextEntries;
+  for (var n = 0; n < activeEntries.length; n++){
+    if (coloredSet.indexOf(activeEntries[n]) < 0) coloredSet.push(activeEntries[n]);
+    paint(activeEntries[n], COLOR_ACTIVE);
+  }
+
+  var mbox = findMeasureBox(measure > 0 ? measure : (activeEntries.length ? activeEntries[0].measure : 1));
+  var target = null;
+
+  if (activeEntries.length){
+    hideMeasureHighlight();
+    var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (var a = 0; a < activeEntries.length; a++){
+      var e = activeEntries[a];
+      if (e.w <= 0 || e.h <= 0) continue;
+      minX = Math.min(minX, e.x);
+      maxX = Math.max(maxX, e.x + e.w);
+      minY = Math.min(minY, e.y);
+      maxY = Math.max(maxY, e.y + e.h);
+    }
+    if (minX > maxX){ // 没拿到 bbox 时回退小节框
+      if (mbox){ target = mbox; }
+    } else {
+      var r = ensureCursorRect();
+      var padX = 4;
+      var cx = minX - padX;
+      var cw = Math.max(14, maxX - minX + padX * 2);
+      var cy, ch;
+      if (mbox){
+        cy = mbox.y;
+        ch = mbox.h;
+      } else {
+        cy = minY - 4;
+        ch = maxY - minY + 8;
+      }
+      r.setAttribute('x', cx);
+      r.setAttribute('y', cy);
+      r.setAttribute('width', cw);
+      r.setAttribute('height', ch);
+      target = { x: cx, y: cy, w: cw, h: ch };
+    }
+  } else {
+    hideCursorRect();
+    if (mbox){
+      var mh = ensureMeasureHighlight();
+      mh.setAttribute('x', mbox.x);
+      mh.setAttribute('y', mbox.y);
+      mh.setAttribute('width', mbox.w);
+      mh.setAttribute('height', mbox.h);
+      target = mbox;
+    }
+  }
+
+  if (target) ensureVisible(target);
+}
+
+function setPlayState(s){
+  lastStateStr = s;
+  applyState(s, false);
+}
+
+function setMeasure(n){
+  curNum = n;
+  if (!osmd || !boxes.length) return;
+  if (n === null || n === undefined) return;
+  var best = findMeasureBox(n);
+  if (!best) return;
+  ensureVisible(best);
+}
+
+function ensureVisible(target){
+  var scroller = document.getElementById('scroller');
+  var svg = getSvg();
+  if (!scroller || !svg) return;
+  var svgRect = svg.getBoundingClientRect();
+  var vb = svg.viewBox.baseVal;
+  if (!vb || !vb.width || !vb.height) return;
+  var ky = svgRect.height / vb.height;
+  var py = (svgRect.top - scroller.getBoundingClientRect().top) + scroller.scrollTop + (target.y - vb.y) * ky;
+  var ph = target.h * ky;
+  var viewTop = scroller.scrollTop;
+  var viewH = scroller.clientHeight;
+  if (py < viewTop + 6 || py + ph > viewTop + viewH - 6){
+    scroller.scrollTo({ top: Math.max(0, py - viewH * 0.18), behavior: 'smooth' });
+  }
+}
+
+window.renderXml = renderXml;
+window.setMeasure = setMeasure;
+window.setPlayState = setPlayState;
+</script>
+</body>
+</html>

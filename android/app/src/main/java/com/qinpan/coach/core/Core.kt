@@ -18,7 +18,19 @@ data class Note(
     val track: Int = 0,
     val grace: Boolean = false,
     val tieStart: Boolean = false,
-    val tieStop: Boolean = false
+    val tieStop: Boolean = false,
+    // 记谱拼写：step 0..6 = C..B，-1 表示来自 MIDI、没有拼写信息
+    val step: Int = -1,
+    val alter: Int = 0,
+    // 延音线合并前的分段起点（相对 startBeats），仅用于谱面显示
+    val tieOffsets: MutableList<Double> = ArrayList()
+)
+
+data class Rest(
+    val startBeats: Double,
+    val durBeats: Double,
+    val staff: Int,
+    val measure: Int?
 )
 
 class ScoreEvent(
@@ -58,7 +70,9 @@ data class Score(
     val staves: List<Int>,
     val measureMin: Int,
     val measureMax: Int,
-    val noteCount: Int
+    val noteCount: Int,
+    val keyFifths: Int = 0,
+    val rests: List<Rest> = emptyList()
 )
 
 object MidiUtil {

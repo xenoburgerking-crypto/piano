@@ -166,6 +166,7 @@ private fun pathText(node: XmlNode?, vararg names: String): String {
 }
 
 private val STEP_SEMI = mapOf("C" to 0, "D" to 2, "E" to 4, "F" to 5, "G" to 7, "A" to 9, "B" to 11)
+private val STEP_NAMES = listOf("C", "D", "E", "F", "G", "A", "B")
 
 fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score {
     val root = parseXml(src)
@@ -178,8 +179,10 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
 
     val title = pathText(doc, "work", "work-title").ifEmpty { pathText(doc, "movement-title") }
     val notes = ArrayList<Note>()
+    val rests = ArrayList<Rest>()
     val tempos = ArrayList<Tempo>()
     val timeSigs = ArrayList<TimeSig>()
+    var keyFifths: Int? = null
     val partNodes = kids(doc, "part")
     if (partNodes.isEmpty()) throw ScoreParseException("谱子里没有任何声部（<part>）。")
 
@@ -210,6 +213,10 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                         if (beatsN > 0 && beatType > 0) {
                             timeSigs.add(TimeSig(cursor / divisions, beatsN, beatType))
                         }
+                    }
+                    if (keyFifths == null) {
+                        val f = txt(kid(kid(node, "key"), "fifths")).trim().toIntOrNull()
+                        if (f != null) keyFifths = f
                     }
                     continue
                 }
@@ -259,7 +266,15 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                     lastNoteStart = startDiv
                     lastNoteDur = durDiv
                 }
-                if (isRest || isCue) continue
+                val voice = txt(kid(node, "voice")).ifEmpty { "1" }
+                val staff = txt(kid(node, "staff")).trim().toIntOrNull() ?: 1
+                if (isRest) {
+                    if (!isCue && !isGrace && durDiv > 0) {
+                        rests.add(Rest(startDiv / divisions, durDiv / divisions, staff, measureNo))
+                    }
+                    continue
+                }
+                if (isCue) continue
 
                 val pitch = kid(node, "pitch") ?: continue
                 val step = txt(kid(pitch, "step")).uppercase()
@@ -270,9 +285,10 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                 val midi = (octave + 1) * 12 + base + alter
                 if (midi < 0 || midi > 127) continue
 
-                val voice = txt(kid(node, "voice")).ifEmpty { "1" }
-                val staff = txt(kid(node, "staff")).trim().toIntOrNull() ?: 1
-                val tieTypes = kids(node, "tie").map { it.attrs["type"] ?: "" }
+                val tieTypes = kids(node, "tie").map { it.attrs["type"] ?: "" }.ifEmpty {
+                    val not = kid(node, "notations")
+                    if (not != null) kids(not, "tied").map { it.attrs["type"] ?: "" } else emptyList()
+                }
 
                 notes.add(
                     Note(
@@ -285,7 +301,9 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                         part = partIndex,
                         grace = isGrace,
                         tieStart = tieTypes.contains("start"),
-                        tieStop = tieTypes.contains("stop")
+                        tieStop = tieTypes.contains("stop"),
+                        step = STEP_NAMES.indexOf(step),
+                        alter = Math.round(alter).toInt()
                     )
                 )
             }
@@ -299,7 +317,9 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
         source = "musicxml",
         rawNotes = notes,
         rawTempos = tempos,
-        timeSigs = timeSigs
+        timeSigs = timeSigs,
+        keyFifths = keyFifths ?: 0,
+        rawRests = rests
     )
 }
 
@@ -497,6 +517,7 @@ private fun mergeTies(input: List<Note>): List<Note> {
         val key = "${n.part}|${n.voice}|${n.midi}"
         val prev = open[key]
         if (n.tieStop && prev != null && abs(prev.startBeats + prev.durBeats - n.startBeats) < 1e-6) {
+            prev.tieOffsets.add(n.startBeats - prev.startBeats)
             prev.durBeats += n.durBeats
             if (n.tieStart) open[key] = prev else open.remove(key)
             continue
@@ -537,7 +558,9 @@ private fun finalizeScore(
     source: String,
     rawNotes: List<Note>,
     rawTempos: List<Tempo>,
-    timeSigs: List<TimeSig>
+    timeSigs: List<TimeSig>,
+    keyFifths: Int = 0,
+    rawRests: List<Rest> = emptyList()
 ): Score {
     val notes = mergeTies(rawNotes).filter { !it.grace }
     if (notes.isEmpty()) throw ScoreParseException("剔除装饰音后没有可判定的音符。")
@@ -604,7 +627,9 @@ private fun finalizeScore(
         staves = staffKeys,
         measureMin = measureMin,
         measureMax = measureMax,
-        noteCount = notes.size
+        noteCount = notes.size,
+        keyFifths = keyFifths,
+        rests = rawRests
     )
 }
 
@@ -620,7 +645,9 @@ fun applyHand(score: Score, hand: String): Score {
         source = score.source,
         rawNotes = filtered,
         rawTempos = score.tempos.map { Tempo(it.beats, it.bpm) },
-        timeSigs = score.timeSigs
+        timeSigs = score.timeSigs,
+        keyFifths = score.keyFifths,
+        rawRests = score.rests.filter { it.staff == target }
     )
 }
 
@@ -712,4 +739,27 @@ fun parseScoreFile(bytes: ByteArray, fileName: String): Score {
         throw ScoreParseException("这个文件看起来不是 MusicXML。请确认导出格式，或改用 MIDI 文件。")
     }
     return parseMusicXML(xmlText, title)
+}
+
+fun extractMusicXmlText(bytes: ByteArray, fileName: String): String? {
+    val lower = fileName.lowercase(Locale.ROOT)
+    if (Regex("\\.(mid|midi)$").containsMatchIn(lower)) return null
+    return try {
+        if (Regex("\\.mxl$").containsMatchIn(lower)) {
+            val entries = unzipEntries(bytes)
+            var xmlPath: String? = null
+            entries["META-INF/container.xml"]?.let { containerBytes ->
+                val container = String(containerBytes, Charsets.UTF_8)
+                val cm = Regex("full-path\\s*=\\s*\"([^\"]+)\"").find(container)
+                if (cm != null) xmlPath = cm.groupValues[1]
+            }
+            if (xmlPath == null) {
+                xmlPath = entries.keys.firstOrNull { Regex("\\.xml$", RegexOption.IGNORE_CASE).containsMatchIn(it) && !it.startsWith("META-INF", ignoreCase = true) }
+            }
+            val xmlBytes = entries[xmlPath] ?: return null
+            String(xmlBytes, Charsets.UTF_8)
+        } else decodeXmlText(bytes)
+    } catch (e: Exception) {
+        null
+    }
 }
