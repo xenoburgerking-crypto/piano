@@ -8,11 +8,17 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -113,23 +119,28 @@ fun AppUi(controller: AppController) {
         }
     }
 
+    var panelOpen by remember { mutableStateOf(false) }
+
     Box(Modifier.fillMaxSize().background(Colors.ink)) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(controller)
+            TopBar(controller, onOpenPanel = { panelOpen = true })
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val landscape = maxWidth > maxHeight
-                if (landscape) {
-                    Row(Modifier.fillMaxSize()) {
-                        StageArea(controller, Modifier.weight(1f).fillMaxHeight())
-                        Rail(controller, onPickFile = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.width(340.dp).fillMaxHeight())
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize()) {
-                        StageArea(controller, Modifier.fillMaxWidth().weight(0.52f))
-                        Rail(controller, onPickFile = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().weight(0.48f))
-                    }
-                }
+                StageArea(controller, onOpenPanel = { panelOpen = true }, modifier = Modifier.fillMaxSize())
             }
+        }
+        if (panelOpen) {
+            PanelDialog(
+                controller,
+                onPickFile = {
+                    panelOpen = false
+                    picker.launch(arrayOf("*/*"))
+                },
+                onDemo = {
+                    controller.loadDemo()
+                    panelOpen = false
+                },
+                onClose = { panelOpen = false }
+            )
         }
         if (controller.bleDialogOpen) {
             BleDialog(controller)
@@ -148,7 +159,7 @@ fun AppUi(controller: AppController) {
 /* ------------------------------ 顶栏 ------------------------------ */
 
 @Composable
-private fun TopBar(c: AppController) {
+private fun TopBar(c: AppController, onOpenPanel: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Colors.panel)) {
         Row(
             Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 16.dp),
@@ -194,6 +205,23 @@ private fun TopBar(c: AppController) {
                 Spacer(Modifier.width(8.dp))
                 Text(c.deviceName, color = Colors.paperDim, fontSize = 12.5.sp, maxLines = 1)
             }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(34.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .border(1.dp, Colors.line2, RoundedCornerShape(3.dp))
+                    .clickable { onOpenPanel() },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size(16.dp)) {
+                    val col = Colors.paperDim
+                    val sw = 1.6.dp.toPx()
+                    for (i in 0..2) {
+                        val y = size.height * (0.2f + i * 0.3f)
+                        drawLine(col, Offset(size.width * 0.1f, y), Offset(size.width * 0.9f, y), sw, StrokeCap.Round)
+                    }
+                }
+            }
         }
         HorizontalDivider(thickness = 1.dp, color = Colors.line)
     }
@@ -227,6 +255,10 @@ private fun SheetWebView(c: AppController, xmlKey: String, modifier: Modifier = 
                     fun onStatus(s: String) {
                         Log.d("Sheet", s)
                     }
+                    @JavascriptInterface
+                    fun onMeasureClick(measure: Int) {
+                        c.requestPlayMeasure(measure)
+                    }
                 }, "AndroidSheet")
                 loadUrl("file:///android_asset/sheet/index.html")
                 webRef.value = this
@@ -253,7 +285,7 @@ private fun SheetWebView(c: AppController, xmlKey: String, modifier: Modifier = 
 }
 
 @Composable
-private fun StageArea(c: AppController, modifier: Modifier = Modifier) {
+private fun StageArea(c: AppController, onOpenPanel: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.background(Colors.ink)) {
         val keyH = maxOf(64.dp, minOf(maxHeight * 0.24f, 118.dp))
         AndroidView(
@@ -275,14 +307,28 @@ private fun StageArea(c: AppController, modifier: Modifier = Modifier) {
             val f = c.progressPct.coerceIn(0f, 1f)
             Box(Modifier.fillMaxWidth(if (f <= 0f) 0.0001f else f).height(1.dp).background(Colors.brass.copy(alpha = 0.8f)))
         }
-        // HUD
+        // HUD + 播放图标
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().height(40.dp).padding(start = 16.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(c.hudMeasure, color = Colors.paperDim, fontSize = 13.sp)
-            Text(c.hudHint, color = Colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                c.hudHint,
+                color = Colors.muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            PlayPauseIcon(c)
+            Spacer(Modifier.width(6.dp))
+            StopIcon(c)
+            Spacer(Modifier.width(6.dp))
+            PanelIcon { onOpenPanel() }
         }
         // 空状态
         if (!c.hasScore) {
@@ -293,7 +339,7 @@ private fun StageArea(c: AppController, modifier: Modifier = Modifier) {
                 Text("把谱子放进来", color = Colors.paper.copy(alpha = 0.55f), fontFamily = FontFamily.Serif, fontSize = 22.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "选择 MusicXML 或 MIDI 文件，或者点右侧「载入示例」先试试手感。",
+                    "点右上角菜单，选择 MusicXML 或 MIDI 文件，或者点「载入示例」先试试手感。",
                     color = Colors.muted,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
@@ -386,8 +432,42 @@ private fun RailSection(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun Rail(c: AppController, onPickFile: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.background(Colors.panel).verticalScroll(rememberScrollState())) {
+private fun PanelDialog(c: AppController, onPickFile: () -> Unit, onDemo: () -> Unit, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Colors.panel)
+                .border(1.dp, Colors.line2, RoundedCornerShape(4.dp))
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "控制面板",
+                    color = Colors.paper,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).clickable { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.size(12.dp)) {
+                        val col = Colors.paperDim
+                        val sw = 1.6.dp.toPx()
+                        drawLine(col, Offset(0f, 0f), Offset(size.width, size.height), sw, StrokeCap.Round)
+                        drawLine(col, Offset(size.width, 0f), Offset(0f, size.height), sw, StrokeCap.Round)
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = Colors.line)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         // 乐谱
         RailSection("乐谱") {
             Column(
@@ -404,7 +484,7 @@ private fun Rail(c: AppController, onPickFile: () -> Unit, modifier: Modifier = 
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PButton("载入示例", onClick = { c.loadDemo() }, modifier = Modifier.weight(1f))
+                PButton("载入示例", onClick = onDemo, modifier = Modifier.weight(1f))
                 PButton(c.handLabel, onClick = { c.cycleHand() }, enabled = c.handEnabled, modifier = Modifier.weight(1f))
             }
         }
@@ -412,11 +492,6 @@ private fun Rail(c: AppController, onPickFile: () -> Unit, modifier: Modifier = 
 
         // 自动弹奏
         RailSection("自动弹奏") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PButton(c.playBtnText, onClick = { c.playbackToggle() }, enabled = c.playEnabled, primary = true, modifier = Modifier.weight(1f))
-                PButton("停止", onClick = { c.playbackStop(true) }, enabled = c.playStopEnabled, modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(12.dp))
             PlayTrack(c)
             Spacer(Modifier.height(4.dp))
             Text(c.playTime, color = Colors.muted, fontSize = 11.sp)
@@ -532,7 +607,9 @@ private fun Rail(c: AppController, onPickFile: () -> Unit, modifier: Modifier = 
         }
         HorizontalDivider(thickness = 1.dp, color = Colors.line)
 
-        HelpSection()
+                HelpSection()
+            }
+        }
     }
 }
 
@@ -588,6 +665,67 @@ private fun MetricRow(label: String, value: String, valueColor: Color?) {
         Text(value, color = valueColor ?: Colors.paper, fontSize = 15.sp)
     }
     HorizontalDivider(thickness = 1.dp, color = Colors.line)
+}
+
+@Composable
+private fun PanelIcon(onClick: () -> Unit) {
+    IconCircle(enabled = true, primary = false, onClick = onClick) { col ->
+        Canvas(Modifier.size(13.dp)) {
+            val sw = 1.6.dp.toPx()
+            for (i in 0..2) {
+                val y = size.height * (0.18f + i * 0.32f)
+                drawLine(col, Offset(0f, y), Offset(size.width, y), sw, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconCircle(enabled: Boolean, primary: Boolean, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
+    val bg = if (primary) Colors.brass.copy(alpha = if (enabled) 1f else 0.3f) else Color.Transparent
+    val fg = when {
+        !enabled -> (if (primary) Colors.brassDark else Colors.paperDim).copy(alpha = 0.35f)
+        primary -> Colors.brassDark
+        else -> Colors.paperDim
+    }
+    Box(
+        Modifier.size(28.dp).clip(CircleShape)
+            .background(bg)
+            .border(1.dp, if (primary) Color.Transparent else Colors.line2, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { content(fg) }
+}
+
+@Composable
+private fun PlayPauseIcon(c: AppController) {
+    val playing = c.playBtnText == "暂停"
+    IconCircle(enabled = c.playEnabled, primary = true, onClick = { c.playbackToggle() }) { col ->
+        Canvas(Modifier.size(12.dp)) {
+            if (playing) {
+                val bw = size.width * 0.3f
+                val rad = CornerRadius(1.dp.toPx())
+                drawRoundRect(col, Offset(0f, 0f), Size(bw, size.height), rad)
+                drawRoundRect(col, Offset(size.width - bw, 0f), Size(bw, size.height), rad)
+            } else {
+                val p = Path()
+                p.moveTo(size.width * 0.08f, 0f)
+                p.lineTo(size.width * 0.95f, size.height * 0.5f)
+                p.lineTo(size.width * 0.08f, size.height)
+                p.close()
+                drawPath(p, col)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopIcon(c: AppController) {
+    IconCircle(enabled = c.playStopEnabled, primary = false, onClick = { c.playbackStop(true) }) { col ->
+        Canvas(Modifier.size(10.dp)) {
+            drawRoundRect(col, Offset.Zero, Size(size.width, size.height), CornerRadius(1.5.dp.toPx()))
+        }
+    }
 }
 
 @Composable

@@ -187,16 +187,22 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
     if (partNodes.isEmpty()) throw ScoreParseException("谱子里没有任何声部（<part>）。")
 
     partNodes.forEachIndexed { partIndex, part ->
-        var cursor = 0.0
+        // 游标统一用“四分音符拍”计，且每个小节都从小节线开始，避免声部缺拍时累计漂移
+        var barStart = 0.0
+        var curNum = 4.0
+        var curDen = 4.0
         var divisions = 1.0
         var seq = 0
         for (measure in kids(part, "measure")) {
             val rawNo = measure.attrs["number"]
             val parsedNo = rawNo?.trim()?.toIntOrNull()
             val measureNo = parsedNo ?: (seq + 1)
+            val isFirst = seq == 0
             seq++
 
-            var lastNoteStart = 0.0
+            var beatCursor = barStart
+            var maxCursor = barStart
+            var lastNoteStart = barStart
             var lastNoteDur = 0.0
 
             for (node in measure.children) {
@@ -211,7 +217,9 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                         val beatsN = txt(kid(t, "beats")).toDoubleOrNull() ?: 0.0
                         val beatType = txt(kid(t, "beat-type")).toDoubleOrNull() ?: 0.0
                         if (beatsN > 0 && beatType > 0) {
-                            timeSigs.add(TimeSig(cursor / divisions, beatsN, beatType))
+                            timeSigs.add(TimeSig(beatCursor, beatsN, beatType))
+                            curNum = beatsN
+                            curDen = beatType
                         }
                     }
                     if (keyFifths == null) {
@@ -221,11 +229,12 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                     continue
                 }
                 if (node.name == "backup") {
-                    cursor -= txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0
+                    beatCursor -= (txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0) / divisions
                     continue
                 }
                 if (node.name == "forward") {
-                    cursor += txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0
+                    beatCursor += (txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0) / divisions
+                    if (beatCursor > maxCursor) maxCursor = beatCursor
                     continue
                 }
                 if (node.name == "direction" || node.name == "sound") {
@@ -246,7 +255,7 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                             if (pm > 0) bpm = pm * mult
                         }
                     }
-                    if (bpm != null && bpm > 0) tempos.add(Tempo(cursor / divisions, bpm))
+                    if (bpm != null && bpm > 0) tempos.add(Tempo(beatCursor, bpm))
                     continue
                 }
                 if (node.name != "note") continue
@@ -255,22 +264,28 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                 val isGrace = kid(node, "grace") != null
                 val isCue = kid(node, "cue") != null
                 val isRest = kid(node, "rest") != null
-                val durDiv = txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0
+                val durBeat = (txt(kid(node, "duration")).toDoubleOrNull() ?: 0.0) / divisions
 
-                val startDiv: Double
+                val startBeat: Double
+                val noteDur: Double
                 if (isChord) {
-                    startDiv = lastNoteStart
+                    startBeat = lastNoteStart
+                    noteDur = lastNoteDur
                 } else {
-                    startDiv = cursor
-                    cursor += if (isGrace) 0.0 else durDiv
-                    lastNoteStart = startDiv
-                    lastNoteDur = durDiv
+                    startBeat = beatCursor
+                    noteDur = durBeat
+                    if (!isGrace) {
+                        beatCursor += durBeat
+                        if (beatCursor > maxCursor) maxCursor = beatCursor
+                    }
+                    lastNoteStart = startBeat
+                    lastNoteDur = noteDur
                 }
                 val voice = txt(kid(node, "voice")).ifEmpty { "1" }
                 val staff = txt(kid(node, "staff")).trim().toIntOrNull() ?: 1
                 if (isRest) {
-                    if (!isCue && !isGrace && durDiv > 0) {
-                        rests.add(Rest(startDiv / divisions, durDiv / divisions, staff, measureNo))
+                    if (!isCue && !isGrace && noteDur > 0) {
+                        rests.add(Rest(startBeat, noteDur, staff, measureNo))
                     }
                     continue
                 }
@@ -293,8 +308,8 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                 notes.add(
                     Note(
                         midi = Math.round(midi).toInt(),
-                        startBeats = startDiv / divisions,
-                        durBeats = (if (isChord) (lastNoteDur.takeIf { it > 0 } ?: durDiv) else durDiv) / divisions,
+                        startBeats = startBeat,
+                        durBeats = noteDur,
                         measure = measureNo,
                         staff = staff,
                         voice = voice,
@@ -306,6 +321,13 @@ fun parseMusicXML(src: String, fallbackTitle: String = "未命名乐谱"): Score
                         alter = Math.round(alter).toInt()
                     )
                 )
+            }
+
+            val barLen = if (curNum > 0 && curDen > 0) curNum * 4.0 / curDen else 4.0
+            val extent = maxCursor - barStart
+            barStart += when {
+                isFirst && extent > 1e-6 && extent < barLen - 1e-6 -> extent // 弱起小节
+                else -> max(barLen, extent)
             }
         }
     }

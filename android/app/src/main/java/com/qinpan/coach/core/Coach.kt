@@ -101,6 +101,19 @@ class Coach(score: Score, strict: Boolean = true, private val lookahead: Int = 6
 
     fun isComplete(): Boolean = p >= active.size
 
+    // 跳转后只统计当前位置及之后的音符，进度与准确率从跳转点重新算
+    fun recountStatsFromCurrent() {
+        stats = CoachStats()
+        timeline.clear()
+        for (i in p until active.size) {
+            val ev = active[i]
+            stats.total += ev.midis.size
+            stats.correct += ev.hits
+            stats.missed += ev.missedList?.size ?: 0
+            stats.wrong += ev.wrong
+        }
+    }
+
     fun currentEvent(): ScoreEvent? = if (p < active.size) active[p] else null
 
     fun advance() {

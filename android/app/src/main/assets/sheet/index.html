@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
-  html,body{margin:0;padding:0;width:100%;background:#f7f4ec;overflow:hidden;}
+  html,body{margin:0;padding:0;width:100%;background:#f7f4ec;overflow:hidden;
+    -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
   /* Android WebView 里百分比高度/100vh 会算成 0，滚动容器只能用 fixed 定位撑满视口 */
-  #scroller{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;background:#f7f4ec;-webkit-overflow-scrolling:touch;}
-  #sheet{padding:6px 6px 28px 6px;}
-  #sheet svg{width:100%!important;height:auto!important;display:block;}
+  #scroller{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;background:#f7f4ec;-webkit-overflow-scrolling:touch;
+    -webkit-tap-highlight-color:transparent;outline:none;}
+  #sheet{padding:6px 6px 28px 6px;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
+  #sheet *{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}
+  #sheet svg{width:100%!important;height:auto!important;display:block;cursor:pointer;outline:none;}
 </style>
 </head>
 <body>
@@ -213,21 +216,25 @@ function resetColors(){
   historyEntries = [];
 }
 
-function matchEntries(beat, midis){
-  var out = [];
-  var seen = {};
-  for (var m = 0; m < midis.length; m++){
-    var midi = midis[m];
-    var cands = notesByMidi[midi];
-    if (!cands) continue;
-    var best = null, bestDiff = 1e9;
-    for (var i = 0; i < cands.length; i++){
-      var d = Math.abs(cands[i].beat - beat);
-      if (d < bestDiff){ bestDiff = d; best = cands[i]; }
-    }
-    if (best && bestDiff <= 0.12){
-      if (!seen[best.idx]){ seen[best.idx] = true; out.push(best); }
-    }
+function findEntry(midi, beat, measure){
+  var cands = notesByMidi[midi];
+  if (!cands) return null;
+  var best = null, bestDiff = 1e9;
+  for (var i = 0; i < cands.length; i++){
+    var c = cands[i];
+    var d = Math.abs(c.beat - beat);
+    if (d > 0.12) continue;
+    if (measure && c.measure && c.measure !== measure) d += 0.04;
+    if (d < bestDiff){ bestDiff = d; best = c; }
+  }
+  return best;
+}
+
+function matchTargets(targets){
+  var out = [], seen = {};
+  for (var t = 0; t < targets.length; t++){
+    var e = findEntry(targets[t].midi, targets[t].beat, targets[t].measure);
+    if (e && !seen[e.idx]){ seen[e.idx] = true; out.push(e); }
   }
   return out;
 }
@@ -282,7 +289,7 @@ function hideMeasureHighlight(){
   if (r) r.style.display = 'none';
 }
 
-// 状态串: "beat|midi,midi|measure"
+// 状态串: "cursorBeat|beat@midi@measure;...|measure"
 function applyState(s, force){
   if (s === null || s === undefined) return;
   if (!force && s === lastAppliedStr) return;
@@ -291,7 +298,25 @@ function applyState(s, force){
 
   var parts = String(s).split('|');
   var beat = parseFloat(parts[0]) || 0;
-  var midis = (parts[1] || '').split(',').map(function(x){ return parseInt(x, 10); }).filter(function(x){ return !isNaN(x); });
+  var targets = [];
+  var raw = parts[1] || '';
+  if (raw){
+    var items = raw.split(';');
+    for (var ii = 0; ii < items.length; ii++){
+      var it = items[ii];
+      if (!it) continue;
+      var seg = it.split('@');
+      if (seg.length >= 2){
+        var tb = parseFloat(seg[0]);
+        var tm = parseInt(seg[1], 10);
+        var tms = seg.length >= 3 ? parseInt(seg[2], 10) : 0;
+        if (!isNaN(tb) && !isNaN(tm)) targets.push({ beat: tb, midi: tm, measure: isNaN(tms) ? 0 : tms });
+      } else {
+        var om = parseInt(it, 10);
+        if (!isNaN(om)) targets.push({ beat: beat, midi: om, measure: 0 });
+      }
+    }
+  }
   var measure = parseInt(parts[2], 10) || 0;
 
   if (lastBeat !== null && (beat < lastBeat - 0.01 || beat > lastBeat + 16)) {
@@ -300,7 +325,7 @@ function applyState(s, force){
   lastBeat = beat;
 
   // 上一个激活音符变绿
-  var nextEntries = matchEntries(beat, midis);
+  var nextEntries = matchTargets(targets);
   for (var i = 0; i < activeEntries.length; i++){
     var old = activeEntries[i];
     var stillActive = nextEntries.indexOf(old) >= 0;
@@ -317,9 +342,17 @@ function applyState(s, force){
 
   if (activeEntries.length){
     hideMeasureHighlight();
+    // 长音会带着更早的起拍一起高亮，光标框只框最新起拍这一组
+    var maxBeat = -1e9;
+    for (var mb = 0; mb < activeEntries.length; mb++) maxBeat = Math.max(maxBeat, activeEntries[mb].beat);
+    var boxEntries = [];
+    for (var bs = 0; bs < activeEntries.length; bs++){
+      if (Math.abs(activeEntries[bs].beat - maxBeat) <= 0.12) boxEntries.push(activeEntries[bs]);
+    }
+    if (!boxEntries.length) boxEntries = activeEntries;
     var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-    for (var a = 0; a < activeEntries.length; a++){
-      var e = activeEntries[a];
+    for (var a = 0; a < boxEntries.length; a++){
+      var e = boxEntries[a];
       if (e.w <= 0 || e.h <= 0) continue;
       minX = Math.min(minX, e.x);
       maxX = Math.max(maxX, e.x + e.w);
@@ -392,6 +425,38 @@ function ensureVisible(target){
     scroller.scrollTo({ top: Math.max(0, py - viewH * 0.18), behavior: 'smooth' });
   }
 }
+
+// 点击谱面：按坐标找最近的小节，交给原生播放这一小节
+function handleSheetClick(ev){
+  if (!boxes.length) return;
+  var svg = getSvg();
+  if (!svg) return;
+  var rect = svg.getBoundingClientRect();
+  var vb = svg.viewBox && svg.viewBox.baseVal;
+  if (!rect.width || !rect.height || !vb || !vb.width || !vb.height) return;
+  var x = vb.x + (ev.clientX - rect.left) * vb.width / rect.width;
+  var y = vb.y + (ev.clientY - rect.top) * vb.height / rect.height;
+  var best = null, bestD = 1e18;
+  for (var i = 0; i < boxes.length; i++){
+    var b = boxes[i];
+    var dx = 0;
+    if (x < b.x) dx = b.x - x;
+    else if (x > b.x + b.w) dx = x - (b.x + b.w);
+    var dy = 0;
+    if (y < b.y) dy = b.y - y;
+    else if (y > b.y + b.h) dy = y - (b.y + b.h);
+    var d = dx * dx + dy * dy;
+    if (d < bestD){ bestD = d; best = b; }
+  }
+  if (best){
+    try {
+      if (window.AndroidSheet && AndroidSheet.onMeasureClick) AndroidSheet.onMeasureClick(best.num);
+    } catch(e) { }
+  }
+}
+
+var sheetScroller = document.getElementById('scroller');
+if (sheetScroller) sheetScroller.addEventListener('click', handleSheetClick);
 
 window.renderXml = renderXml;
 window.setMeasure = setMeasure;

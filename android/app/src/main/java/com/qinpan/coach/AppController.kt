@@ -119,7 +119,11 @@ class AppController(context: Context) {
     private var pbPlaying = false
     private var pbFinished = false
     private var pbSpeed = 1.0
-    private class PbNote(val midi: Int, val beat: Double, val dur: Double, val startSec: Double, val endSec: Double)
+    private class PbNote(
+        val midi: Int, val beat: Double, val dur: Double,
+        val startSec: Double, val endSec: Double,
+        val measure: Int?, val segBeats: List<Double>
+    )
     private var pbNotes = emptyList<PbNote>()
     private var pbStartBeat = 0.0
     private var pbStartSec = 0.0
@@ -128,6 +132,7 @@ class AppController(context: Context) {
     private var pbBaseAudio = 0.0
     private var pbNextIndex = 0
     private var pbScheduledUntil = 0.0
+    private var pbStopSec: Double? = null
     private var pbLastUI = 0L
     private var lastFrameMs = 0L
 
@@ -211,18 +216,53 @@ class AppController(context: Context) {
         return measureMin.coerceAtLeast(1)
     }
 
-    // 供 OSMD 逐音符光标使用："beat|midi,midi|measure"
+    // 供 OSMD 逐音符光标使用："cursorBeat|onset@midi@measure;...|measure"
+    // 第二段包含此刻所有正在发声的音符（各带自己的起拍，延音线按当前段落取符头）
+    private fun fmtBeat(b: Double): String = (Math.round(b * 1000) / 1000.0).toString()
+
+    private fun measureAtBeat(beat: Double): Int {
+        val c = coach ?: return measureMin
+        var m: Int? = null
+        for (ev in c.active) {
+            if (ev.beats <= beat + 1e-3) m = ev.measure else break
+        }
+        if (m != null && m > 0) return m
+        return c.active.firstOrNull { it.beats >= beat - 1e-3 }?.measure
+            ?: c.active.firstOrNull()?.measure ?: measureMin
+    }
+
+    private fun soundingItemsAt(beat: Double): List<Triple<Double, Int, Int>> {
+        val out = ArrayList<Triple<Double, Int, Int>>()
+        val seen = HashSet<String>()
+        for (n in pbNotes) {
+            if (n.beat > beat + 0.001 || beat >= n.beat + n.dur - 0.001) continue
+            var seg = n.beat
+            for (s in n.segBeats) if (s <= beat + 0.001) seg = s
+            val key = fmtBeat(seg) + "|" + n.midi
+            if (seen.add(key)) out.add(Triple(seg, n.midi, n.measure ?: 0))
+        }
+        return out
+    }
+
     fun currentSheetState(): String? {
         val c = coach ?: return null
-        val ev: ScoreEvent = if (pbActive && pbPlaying) {
-            if (c.p > 0) c.active.getOrNull(c.p - 1) ?: c.active.firstOrNull() ?: return null
-            else c.active.firstOrNull() ?: return null
-        } else {
-            c.currentEvent() ?: c.active.lastOrNull() ?: return null
+        if (pbActive || pbFinished) {
+            val beat = if (pbFinished) {
+                c.active.lastOrNull()?.beats ?: 0.0
+            } else {
+                beatAtSec(currentSec(), score?.tempos)
+            }
+            val items = if (pbFinished) emptyList() else soundingItemsAt(beat)
+            val measure = if (pbFinished) (c.active.lastOrNull()?.measure ?: measureMin) else measureAtBeat(beat)
+            val bStr = fmtBeat(beat)
+            val itemsStr = items.joinToString(";") { "${fmtBeat(it.first)}@${it.second}@${it.third}" }
+            return "$bStr|$itemsStr|$measure"
         }
-        val beat = (Math.round(ev.beats * 1000) / 1000.0).toString()
-        val midis = ev.midis.joinToString(",")
-        return "$beat|$midis|${ev.measure ?: 0}"
+        val ev = c.currentEvent() ?: c.active.lastOrNull() ?: return null
+        val bStr = fmtBeat(ev.beats)
+        val m = ev.measure ?: 0
+        val itemsStr = ev.midis.joinToString(";") { "$bStr@$it@$m" }
+        return "$bStr|$itemsStr|$m"
     }
 
     fun getOrBuildFallbackXml(): String {
@@ -667,9 +707,16 @@ class AppController(context: Context) {
         val tempos = s.tempos
         for (ev in c.active) {
             val durMap = HashMap<Int, Double>()
+            val segMap = HashMap<Int, List<Double>>()
             for (n in ev.notes) {
                 if (n.midi <= 0) continue
-                durMap[n.midi] = max(durMap[n.midi] ?: 0.0, n.durBeats)
+                if (n.durBeats >= (durMap[n.midi] ?: 0.0)) {
+                    durMap[n.midi] = n.durBeats
+                    val segs = ArrayList<Double>(n.tieOffsets.size + 1)
+                    segs.add(n.startBeats)
+                    for (off in n.tieOffsets) segs.add(n.startBeats + off)
+                    segMap[n.midi] = segs
+                }
             }
             for (m in ev.midis) {
                 val d = max(0.05, durMap[m] ?: ev.durBeats.takeIf { it > 0.0 } ?: 0.25)
@@ -677,7 +724,9 @@ class AppController(context: Context) {
                     PbNote(
                         m, ev.beats, d,
                         secAtBeats(ev.beats, tempos),
-                        secAtBeats(ev.beats + d, tempos)
+                        secAtBeats(ev.beats + d, tempos),
+                        ev.measure,
+                        segMap[m] ?: listOf(ev.beats)
                     )
                 )
             }
@@ -744,6 +793,18 @@ class AppController(context: Context) {
         c.finished = p >= evs.size
         viewBeat = beat
         targetBeat = beat
+        c.recountStatsFromCurrent()
+        updateStats()
+    }
+
+    private fun scheduleSustained(fromSec: Double) {
+        // 跳到/恢复到长音中间时，把正在延续的音按剩余时值重新弹出
+        for (n in pbNotes) {
+            if (n.startSec < fromSec - 0.02 && n.endSec > fromSec + 0.02) {
+                val dur = (n.endSec - fromSec) / pbSpeed
+                sound.playAt(n.midi, autoVelocity(), pbBaseAudio, dur)
+            }
+        }
     }
 
     private fun advanceVisual(beat: Double) {
@@ -795,20 +856,19 @@ class AppController(context: Context) {
 
     private fun playbackUpdateHud() {
         val c = coach ?: return
-        val cur = c.currentEvent()
-        val measure = cur?.measure
-            ?: (c.active.lastOrNull()?.measure ?: 1)
+        val sec = currentSec()
+        val beat = beatAtSec(sec, score?.tempos)
+        val measure = measureAtBeat(beat)
         hudMeasure = "第 $measure 小节 · 自动弹奏"
         hudHint = if (pbPlaying) "播放中" else "已暂停"
-        val total = max(1, c.active.size)
-        val done = min(c.p, total)
         accNum = "—"
         accCap = if (pbPlaying) "自动弹奏中" else "已暂停"
         mCorrect = "—"
         mWrong = "—"
         mMissed = "—"
-        mProgress = "$done / $total"
-        progressPct = done.toFloat() / total
+        mProgress = "${min(c.p, c.active.size)} / ${max(1, c.active.size)}"
+        val total = pbEndSec - pbStartSec
+        progressPct = if (total > 1e-6) ((sec - pbStartSec) / total).coerceIn(0.0, 1.0).toFloat() else 0f
     }
 
     private fun schedule() {
@@ -823,6 +883,8 @@ class AppController(context: Context) {
         val horizon = min(pbEndSec, now + max(0.08, 0.28 * pbSpeed))
         while (pbNextIndex < pbNotes.size && pbNotes[pbNextIndex].startSec <= horizon) {
             val n = pbNotes[pbNextIndex++]
+            val stopAt = pbStopSec
+            if (stopAt != null && n.startSec >= stopAt - 0.001) continue
             if (n.startSec < pbScheduledUntil - 0.02) continue
             if (n.startSec < now - 0.05) continue
             val whenSec = pbBaseAudio + (n.startSec - pbBaseSec) / pbSpeed
@@ -843,8 +905,9 @@ class AppController(context: Context) {
         pbBaseAudio = sound.now() + 0.08
         resetSchedule(fromSec)
         syncCoach(fromSec)
-        autoPressed = emptySet()
+        autoPressed = autoPressedAt(beatAtSec(fromSec, score?.tempos))
         flashes.clear()
+        scheduleSustained(fromSec)
         pbPlaying = true
         pbActive = true
         pbFinished = false
@@ -865,6 +928,7 @@ class AppController(context: Context) {
             sound.allOff()
             sound.setPedal(false)
             coach?.reset()
+            pbStopSec = null
             val from = if (pbFinished) pbStartSec else if (pbBaseSec > pbStartSec) pbBaseSec else pbStartSec
             if (!startClock(from)) return
         } else {
@@ -888,6 +952,7 @@ class AppController(context: Context) {
         pbPlaying = false
         pbActive = false
         pbFinished = false
+        pbStopSec = null
         sound.cancelAuto()
         sound.setPedal(false)
         autoPressed = emptySet()
@@ -907,6 +972,7 @@ class AppController(context: Context) {
         pbPlaying = false
         pbActive = false
         pbFinished = true
+        pbStopSec = null
         sound.setPedal(false)
         coach?.let {
             syncCoach(pbEndSec)
@@ -931,40 +997,79 @@ class AppController(context: Context) {
         sound.cancelAuto()
         flashes.clear()
         coach?.reset()
+        pbStopSec = null
         startClock(pbStartSec)
         schedule()
+    }
+
+    // 点击谱面某小节：从这一小节起弹，到小节末尾自动停止
+    fun requestPlayMeasure(measure: Int) {
+        handler.post { playMeasureOnce(measure) }
+    }
+
+    private fun playMeasureOnce(measure: Int) {
+        if (!pbLoaded) return
+        val inMeasure = pbNotes.filter { it.measure == measure }
+        if (inMeasure.isEmpty()) {
+            toast("这一小节没有可弹奏的音符", 1600)
+            return
+        }
+        val segStartSec = inMeasure.minOf { it.startSec }
+        val maxEndSec = inMeasure.maxOf { it.endSec }
+        val lastBeatInMeasure = inMeasure.maxOf { it.beat }
+        val nextBoundarySec = pbNotes.filter { it.beat > lastBeatInMeasure + 1e-6 }.minOfOrNull { it.startSec }
+        val stopSec = if (nextBoundarySec != null && nextBoundarySec <= maxEndSec + 1e-3) {
+            max(segStartSec + 0.05, nextBoundarySec - 0.01)
+        } else {
+            max(segStartSec + 0.05, maxEndSec)
+        }
+        releaseHeldKeys()
+        pressed.clear()
+        sound.cancelAuto()
+        sound.setPedal(false)
+        autoPressed = emptySet()
+        flashes.clear()
+        finishedHandled = false
+        pbStopSec = stopSec
+        if (!startClock(segStartSec)) return
+        schedule()
+        playbackUpdateUI()
+        playbackUpdateHud()
+    }
+
+    private fun stopAtSegment(sec: Double) {
+        pbBaseSec = sec
+        pbPlaying = false
+        pbStopSec = null
+        sound.cancelAuto()
+        autoPressed = emptySet()
+        syncCoach(sec)
+        playbackUpdateUI()
+        playbackUpdateHud()
     }
 
     fun playbackSeek(f: Float) {
         if (!pbLoaded) return
         val frac = f.coerceIn(0f, 1f).toDouble()
         val target = pbStartSec + (pbEndSec - pbStartSec) * frac
-        if (!pbActive) {
-            pbFinished = false
-            pbBaseSec = target
-            coach?.reset()
-            syncCoach(target)
-            viewBeat = beatAtSec(target, score?.tempos)
-            targetBeat = viewBeat
-            updateStats()
-            playbackUpdateUI()
-            return
-        }
+        releaseHeldKeys()
+        pressed.clear()
         sound.cancelAuto()
+        sound.setPedal(false)
         autoPressed = emptySet()
-        if (pbPlaying) {
-            if (!startClock(target)) return
-            schedule()
-        } else {
-            pbBaseSec = target
-            syncCoach(target)
-            playbackUpdateHud()
-        }
+        flashes.clear()
+        finishedHandled = false
+        pbStopSec = null
+        // 点击进度条：跳到该处并立即从该处开始弹奏
+        if (!startClock(target)) return
+        schedule()
         playbackUpdateUI()
+        playbackUpdateHud()
     }
 
     private fun playbackLoad() {
         playbackStop(false)
+        pbStopSec = null
         pbLoaded = buildNotes()
         playEnabled = pbLoaded
         pbFinished = false
@@ -1026,6 +1131,11 @@ class AppController(context: Context) {
             return
         }
         val sec = currentSec()
+        val stopAt = pbStopSec
+        if (stopAt != null && sec >= stopAt) {
+            stopAtSegment(stopAt)
+            return
+        }
         val beat = beatAtSec(sec, score?.tempos)
         viewBeat = beat
         targetBeat = beat
